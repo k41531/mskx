@@ -1,0 +1,207 @@
+# Discord Claude Dev
+
+育児しながらスマホからDiscordで指示を送り、Claude Codeにコードを書かせるBot。
+
+## アーキテクチャ
+
+```
+[スマホ] Discordでメッセージ送信
+    ↓
+[自宅マシン] Discord Bot が受信
+    ↓
+[自宅マシン] Claude Code CLI 実行
+    ↓
+実行結果をDiscordに返信
+    ↓
+確認ボタン → コミット & プッシュ → 自動デプロイ
+```
+
+## セットアップ
+
+### 1. 前提条件
+
+- Node.js 18+
+- Claude Code CLI がインストール済み（`npm install -g @anthropic-ai/claude-code`）
+- Claude Code が認証済み（`claude` コマンドが動く状態）
+- Git が設定済み
+
+### 2. Discord Bot の作成
+
+1. [Discord Developer Portal](https://discord.com/developers/applications) にアクセス
+2. "New Application" → 名前を入力（例: `Claude Dev`）
+3. "Bot" タブ → "Add Bot"
+4. **必要な設定:**
+   - `MESSAGE CONTENT INTENT` → ON（必須）
+   - `SERVER MEMBERS INTENT` → ON
+   - `PRESENCE INTENT` → OFF（不要）
+5. "Reset Token" → トークンをコピー
+6. "OAuth2" → "URL Generator"
+   - Scopes: `bot`
+   - Bot Permissions: `Send Messages`, `Read Message History`, `Add Reactions`, `Manage Messages`, `Embed Links`
+7. 生成されたURLでBotをサーバーに招待
+
+### 3. インストール
+
+```bash
+git clone <this-repo>
+cd discord-claude-dev
+npm install
+```
+
+### 4. 環境変数
+
+```bash
+cp .env.example .env
+```
+
+`.env` を編集:
+
+```env
+DISCORD_TOKEN=your_bot_token_here
+ALLOWED_USER_IDS=あなたのDiscordユーザーID
+CLAUDE_CLI_PATH=claude
+DEFAULT_PROJECT_DIR=/path/to/your/project
+```
+
+**ユーザーIDの取得方法:**
+Discord設定 → 詳細設定 → 開発者モード ON → 自分のアイコンを右クリック → IDをコピー
+
+### 5. 起動
+
+```bash
+npm start
+```
+
+バックグラウンドで常時起動する場合:
+
+```bash
+# pm2 を使う場合
+npm install -g pm2
+pm2 start src/index.js --name claude-dev
+pm2 save
+pm2 startup  # OS起動時に自動起動
+
+# systemd を使う場合は下記参照
+```
+
+<details>
+<summary>systemd の設定例</summary>
+
+`/etc/systemd/system/claude-dev.service`:
+
+```ini
+[Unit]
+Description=Discord Claude Dev Bot
+After=network.target
+
+[Service]
+Type=simple
+User=your_username
+WorkingDirectory=/path/to/discord-claude-dev
+ExecStart=/usr/bin/node src/index.js
+Restart=on-failure
+RestartSec=10
+EnvironmentFile=/path/to/discord-claude-dev/.env
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+sudo systemctl enable claude-dev
+sudo systemctl start claude-dev
+```
+</details>
+
+## 使い方
+
+### プロジェクトの登録
+
+Discordの任意のチャンネルで:
+
+```
+!register my-app /home/user/projects/my-app
+```
+
+→ そのチャンネルが `my-app` プロジェクトの作業チャンネルになる
+
+### 開発の指示
+
+普通にメッセージを送るだけ:
+
+```
+ログインページをshadcn/uiで作って。メールとパスワードのフォームで。
+```
+
+→ Claude Code が実行される
+→ 結果がDiscordに返される
+→ コミットするかの確認ボタンが表示される
+
+### コマンド一覧
+
+| コマンド | 説明 |
+|---------|------|
+| `!help` | ヘルプ表示 |
+| `!register <名前> <パス>` | チャンネルにプロジェクト登録 |
+| `!unregister` | 登録解除 |
+| `!projects` | 全プロジェクト一覧 |
+| `!status` | git status |
+| `!diff` | 変更差分 |
+| `!log` | 直近のコミット |
+| `!commit <メッセージ>` | 手動コミット |
+| `!discard` | 未コミットの変更を破棄 |
+| `!abort` | 実行中タスクを中断 |
+
+## 運用のコツ
+
+### 指示の出し方
+
+❌ 「アプリ作って」（広すぎる）
+
+✅ 「/loginのページコンポーネントを作って。メールとパスワードのinput、ログインボタン、shadcn/uiのCardで囲む」
+
+**ポイント:**
+- 1回の指示は1つの機能単位
+- 使うライブラリやコンポーネントを明示
+- ファイル名やパスを指定するとブレない
+
+### CLAUDE.md を活用する
+
+プロジェクトルートに `CLAUDE.md` を置いておくと、Claude Code がプロジェクトの文脈を理解する:
+
+```markdown
+# プロジェクト概要
+Next.js 14 + App Router のWebアプリ
+
+# 技術スタック
+- Next.js 14 (App Router)
+- TypeScript
+- Tailwind CSS + shadcn/ui
+- Supabase (認証 + DB)
+
+# ディレクトリ構成
+src/app/       - ページ
+src/components/ - UIコンポーネント
+src/lib/       - ユーティリティ
+
+# コーディング規約
+- コンポーネントは関数コンポーネント + TypeScript
+- スタイルは Tailwind のみ（CSS ファイル不要）
+- Server Components をデフォルトにする
+```
+
+## セキュリティ
+
+- `ALLOWED_USER_IDS` で許可ユーザーを制限（必須）
+- Discordサーバー自体を非公開にする
+- Bot のトークンは絶対に公開しない
+- `.env` は `.gitignore` に入れる
+
+## 今後の拡張アイデア
+
+- [ ] スレッド対応（タスクごとにスレッドを作成）
+- [ ] スクリーンショット添付（Playwright でプレビューを撮影）
+- [ ] Vercel デプロイURL の自動通知
+- [ ] 会話の継続（Claude Code のセッション管理）
+- [ ] コミットメッセージの自動生成（Claude APIで）
+- [ ] ブランチ自動作成（タスクごと）

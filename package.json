@@ -1,0 +1,15 @@
+{
+  "name": "discord-claude-dev",
+  "version": "1.0.0",
+  "description": "Discord Bot that drives Claude Code CLI for remote development",
+  "type": "module",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "dev": "node --watch index.js"
+  },
+  "dependencies": {
+    "discord.js": "^14.16.3",
+    "dotenv": "^16.4.7"
+  }
+}
