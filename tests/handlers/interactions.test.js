@@ -8,6 +8,7 @@ vi.mock("../../git-manager.js", () => ({
   getDiffStat: vi.fn(),
   commitAndPush: vi.fn(),
   discardChanges: vi.fn(),
+  generateCommitMessage: vi.fn(),
 }));
 
 vi.mock("../../project-manager.js", () => ({
@@ -20,10 +21,16 @@ vi.mock("../../utils/permissions.js", () => ({
   isAllowed: vi.fn(),
 }));
 
+vi.mock("../../handlers/claude-request.js", () => ({
+  getLastPrompt: vi.fn(),
+  clearLastPrompt: vi.fn(),
+}));
+
 import { handleInteraction } from "../../handlers/interactions.js";
 import * as git from "../../git-manager.js";
 import projectManager from "../../project-manager.js";
 import { isAllowed } from "../../utils/permissions.js";
+import { getLastPrompt, clearLastPrompt } from "../../handlers/claude-request.js";
 
 function createMockInteraction(customId, userId = "111", channelId = "ch1") {
   return {
@@ -58,19 +65,38 @@ describe("handleInteraction", () => {
     );
   });
 
-  it("commit_approve: commits and updates message", async () => {
+  it("commit_approve: generates commit message from prompt and commits", async () => {
+    getLastPrompt.mockReturnValue("ログイン画面を追加して");
     git.getDiffStat.mockReturnValue("1 file changed");
+    git.generateCommitMessage.mockReturnValue("feat: ログイン画面を追加して\n\n1 file changed");
     git.commitAndPush.mockReturnValue({ success: true, pushed: true, message: "done" });
     const interaction = createMockInteraction("commit_approve");
     await handleInteraction(interaction);
-    expect(git.commitAndPush).toHaveBeenCalled();
+    expect(git.generateCommitMessage).toHaveBeenCalledWith("ログイン画面を追加して", "1 file changed");
+    expect(git.commitAndPush).toHaveBeenCalledWith("/app", "feat: ログイン画面を追加して\n\n1 file changed");
+    expect(clearLastPrompt).toHaveBeenCalledWith("ch1");
     expect(interaction.update).toHaveBeenCalledWith(
       expect.objectContaining({ embeds: [], components: [] })
     );
   });
 
-  it("commit_approve: shows warning on push failure", async () => {
+  it("commit_approve: falls back to default message when no prompt", async () => {
+    getLastPrompt.mockReturnValue(null);
     git.getDiffStat.mockReturnValue("1 file changed");
+    git.commitAndPush.mockReturnValue({ success: true, pushed: true, message: "done" });
+    const interaction = createMockInteraction("commit_approve");
+    await handleInteraction(interaction);
+    expect(git.generateCommitMessage).not.toHaveBeenCalled();
+    expect(git.commitAndPush).toHaveBeenCalledWith(
+      "/app",
+      expect.stringContaining("feat: update via Discord Claude Dev")
+    );
+  });
+
+  it("commit_approve: shows warning on push failure", async () => {
+    getLastPrompt.mockReturnValue("テストを追加");
+    git.getDiffStat.mockReturnValue("1 file changed");
+    git.generateCommitMessage.mockReturnValue("test: テストを追加\n\n1 file changed");
     git.commitAndPush.mockReturnValue({ success: true, pushed: false, message: "push failed" });
     const interaction = createMockInteraction("commit_approve");
     await handleInteraction(interaction);

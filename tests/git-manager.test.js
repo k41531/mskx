@@ -15,6 +15,7 @@ import {
   getCurrentBranch,
   getRecentLogs,
   discardChanges,
+  generateCommitMessage,
 } from "../git-manager.js";
 
 beforeEach(() => {
@@ -254,6 +255,84 @@ describe("getRecentLogs", () => {
       expect.arrayContaining(["-100"]),
       expect.any(Object)
     );
+  });
+});
+
+describe("generateCommitMessage", () => {
+  it("generates feat: prefix for feature-related prompts", () => {
+    const msg = generateCommitMessage("ログイン画面を追加して", "1 file changed");
+    expect(msg).toMatch(/^feat: /);
+    expect(msg).toContain("ログイン画面を追加して");
+  });
+
+  it("generates fix: prefix for bug fix prompts", () => {
+    const msg = generateCommitMessage("認証のバグを修正して", "2 files changed");
+    expect(msg).toMatch(/^fix: /);
+    expect(msg).toContain("認証のバグを修正して");
+  });
+
+  it("generates refactor: prefix for refactoring prompts", () => {
+    const msg = generateCommitMessage("ユーザーモジュールをリファクタリング", "");
+    expect(msg).toMatch(/^refactor: /);
+  });
+
+  it("generates test: prefix for test prompts", () => {
+    const msg = generateCommitMessage("git-managerのテストを追加", "1 file changed");
+    expect(msg).toMatch(/^test: /);
+  });
+
+  it("generates docs: prefix for documentation prompts", () => {
+    const msg = generateCommitMessage("READMEを更新して", "1 file changed");
+    expect(msg).toMatch(/^docs: /);
+  });
+
+  it("generates style: prefix for style/UI prompts", () => {
+    const msg = generateCommitMessage("ボタンのスタイルを変更", "1 file changed");
+    expect(msg).toMatch(/^style: /);
+  });
+
+  it("generates chore: prefix for deletion prompts", () => {
+    const msg = generateCommitMessage("不要なファイルを削除して", "1 file changed");
+    expect(msg).toMatch(/^chore: /);
+  });
+
+  it("generates perf: prefix for performance prompts", () => {
+    const msg = generateCommitMessage("クエリのパフォーマンスを最適化", "1 file changed");
+    expect(msg).toMatch(/^perf: /);
+  });
+
+  it("includes diffStat in body", () => {
+    const msg = generateCommitMessage("新機能を追加", "3 files changed, 50 insertions(+)");
+    expect(msg).toContain("\n\n3 files changed, 50 insertions(+)");
+  });
+
+  it("uses only first line of multi-line prompt", () => {
+    const msg = generateCommitMessage("ヘッダーを追加して\n詳細な説明がここにある", "1 file changed");
+    expect(msg).toMatch(/^feat: ヘッダーを追加して/);
+    expect(msg).not.toContain("詳細な説明");
+  });
+
+  it("strips trailing punctuation from subject", () => {
+    const msg = generateCommitMessage("エラーハンドリングを追加。", "");
+    expect(msg).not.toMatch(/。/);
+  });
+
+  it("truncates long prompts with ellipsis", () => {
+    const longPrompt = "あ".repeat(200);
+    const msg = generateCommitMessage(longPrompt, "");
+    const firstLine = msg.split("\n")[0];
+    expect(firstLine.length).toBeLessThanOrEqual(72);
+    expect(firstLine).toContain("…");
+  });
+
+  it("falls back to default message for empty prompt", () => {
+    const msg = generateCommitMessage("", "1 file changed");
+    expect(msg).toContain("update via Discord Claude Dev");
+  });
+
+  it("omits body when diffStat is empty", () => {
+    const msg = generateCommitMessage("機能を追加", "");
+    expect(msg).not.toContain("\n\n");
   });
 });
 

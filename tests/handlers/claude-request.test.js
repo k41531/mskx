@@ -26,7 +26,7 @@ vi.mock("../../utils/discord.js", () => ({
   sendConfirmation: vi.fn(),
 }));
 
-import { handleClaudeRequest } from "../../handlers/claude-request.js";
+import { handleClaudeRequest, getLastPrompt, clearLastPrompt } from "../../handlers/claude-request.js";
 import { runClaude, isRunning } from "../../claude-runner.js";
 import * as git from "../../git-manager.js";
 import projectManager from "../../project-manager.js";
@@ -102,5 +102,27 @@ describe("handleClaudeRequest", () => {
     await handleClaudeRequest(msg);
     expect(msg.react).toHaveBeenCalledWith("❌");
     expect(msg.reply).toHaveBeenCalledWith(expect.stringContaining("エラー"));
+  });
+
+  it("stores the user prompt for commit message generation", async () => {
+    projectManager.get.mockReturnValue({ name: "app", path: "/app" });
+    runClaude.mockResolvedValue({ success: true, output: "done" });
+    git.isGitRepo.mockReturnValue(true);
+    git.getStatus.mockReturnValue([{ status: "M", file: "file.js" }]);
+    git.getDiffStat.mockReturnValue("1 file changed");
+    const msg = createMockMessage("ログイン機能を追加して", "ch-test");
+    await handleClaudeRequest(msg);
+    expect(getLastPrompt("ch-test")).toBe("ログイン機能を追加して");
+  });
+
+  it("clearLastPrompt removes stored prompt", async () => {
+    projectManager.get.mockReturnValue({ name: "app", path: "/app" });
+    runClaude.mockResolvedValue({ success: true, output: "done" });
+    git.isGitRepo.mockReturnValue(false);
+    const msg = createMockMessage("テスト用プロンプト", "ch-clear");
+    await handleClaudeRequest(msg);
+    expect(getLastPrompt("ch-clear")).toBe("テスト用プロンプト");
+    clearLastPrompt("ch-clear");
+    expect(getLastPrompt("ch-clear")).toBeNull();
   });
 });
