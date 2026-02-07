@@ -4,6 +4,9 @@ import * as git from "../git-manager.js";
 import projectManager from "../project-manager.js";
 import { sendLong, sendConfirmation } from "../utils/discord.js";
 import { CLAUDE, DISCORD } from "../config.js";
+import createLogger from "../utils/logger.js";
+
+const log = createLogger("claude-request");
 
 export async function handleClaudeRequest(message) {
   const project = projectManager.get(message.channel.id);
@@ -24,14 +27,14 @@ export async function handleClaudeRequest(message) {
   await message.react("⏳");
 
   try {
-    console.log(`[Claude] 実行開始: project=${project.name}, path=${project.path}`);
+    log.info("execution started", { project: project.name, path: project.path });
     const result = await runClaude(message.content, project.path, {
       timeout: CLAUDE.TIMEOUT_MS,
       channelId: message.channel.id,
     });
 
-    console.log(`[Claude] 実行完了: success=${result.success}, output=${result.output?.length || 0}文字, cost=$${result.costUsd?.toFixed(4) || 0}, turns=${result.numTurns || 0}`);
-    if (result.error) console.log(`[Claude] エラー: ${result.error.substring(0, DISCORD.MAX_LOG_DISPLAY)}`);
+    log.info("execution completed", { success: result.success, outputLength: result.output?.length || 0, costUsd: result.costUsd || 0, numTurns: result.numTurns || 0 });
+    if (result.error) log.warn("execution error", { error: result.error.substring(0, DISCORD.MAX_LOG_DISPLAY) });
 
     // 完了リアクション
     await message.reactions.removeAll().catch(() => {});
