@@ -1,5 +1,8 @@
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { CLAUDE, SESSION } from "./config.js";
+import createLogger from "./utils/logger.js";
+
+const log = createLogger("claude");
 
 // セッション管理: channelId → { sessionId, lastActivity, running, abortController }
 const sessions = new Map();
@@ -29,7 +32,7 @@ setInterval(() => {
   for (const [channelId, session] of sessions) {
     if (!session.running && now - session.lastActivity > SESSION.TIMEOUT_MS) {
       sessions.delete(channelId);
-      console.log(`[Session] Auto-cleared idle session for channel ${channelId}`);
+      log.info("auto-cleared idle session", { channelId });
     }
   }
 }, SESSION.CLEANUP_INTERVAL_MS);
@@ -47,7 +50,7 @@ setInterval(() => {
 export async function runClaude(prompt, cwd, options = {}) {
   const { channelId, timeout = CLAUDE.TIMEOUT_MS, _retried = false } = options;
 
-  console.log(`[Claude] 実行開始: cwd=${cwd}, prompt="${prompt.substring(0, 80)}..."`);
+  log.info("execution started", { cwd, prompt: prompt.substring(0, 80) });
 
   // セッション取得 or 新規作成
   let session = sessions.get(channelId);
@@ -88,7 +91,7 @@ export async function runClaude(prompt, cwd, options = {}) {
     // 既存セッションがあれば resume
     if (session.sessionId) {
       queryOptions.resume = session.sessionId;
-      console.log(`[Session] Resuming session: ${session.sessionId}`);
+      log.info("resuming session", { sessionId: session.sessionId });
     }
 
     const result = query({ prompt, options: queryOptions });
@@ -101,7 +104,7 @@ export async function runClaude(prompt, cwd, options = {}) {
       // セッションIDを取得
       if (message.type === "system" && message.subtype === "init") {
         session.sessionId = message.session_id;
-        console.log(`[Session] Initialized: ${session.sessionId}`);
+        log.info("session initialized", { sessionId: session.sessionId });
       }
 
       // 最終結果
@@ -134,7 +137,7 @@ export async function runClaude(prompt, cwd, options = {}) {
     // セッションが見つからない場合（期限切れなど）→ リセットして1回リトライ
     const msg = (e.message || "").toLowerCase();
     if (!_retried && (msg.includes("no conversation found") || msg.includes("session not found"))) {
-      console.log(`[Session] Stale session for channel ${channelId}, resetting and retrying`);
+      log.warn("stale session, resetting and retrying", { channelId });
       session.sessionId = null;
       session.running = false;
       session.abortController = null;
@@ -142,7 +145,7 @@ export async function runClaude(prompt, cwd, options = {}) {
       return runClaude(prompt, cwd, { ...options, _retried: true });
     }
 
-    console.error(`[Claude] エラー: ${e.message}`);
+    log.error("execution error", { error: e.message });
     return { success: false, output: "", error: e.message };
   } finally {
     clearTimeout(timer);
@@ -203,7 +206,7 @@ export function isRunning(channelId) {
 export function abortAllSessions() {
   for (const [channelId, session] of sessions) {
     if (session.running && session.abortController) {
-      console.log(`[Session] シャットダウンのため中断: channel ${channelId}`);
+      log.info("aborting session for shutdown", { channelId });
       session.abortController.abort();
     }
   }

@@ -1,5 +1,8 @@
 import fs from "fs";
 import path from "path";
+import createLogger from "./utils/logger.js";
+
+const log = createLogger("project-manager");
 
 const CONFIG_PATH = path.join(
   path.dirname(new URL(import.meta.url).pathname),
@@ -29,7 +32,7 @@ class ProjectManager {
         return JSON.parse(fs.readFileSync(CONFIG_PATH, "utf-8"));
       }
     } catch (e) {
-      console.error("projects.json の読み込みに失敗:", e.message);
+      log.error("failed to load projects.json", { error: e.message });
     }
     return {};
   }

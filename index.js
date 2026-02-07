@@ -7,6 +7,9 @@ import { isAllowed, getAllowedUsers } from "./utils/permissions.js";
 import { abortAllSessions, getActiveSessions } from "./claude-runner.js";
 import projectManager from "./project-manager.js";
 import { SHUTDOWN } from "./config.js";
+import createLogger from "./utils/logger.js";
+
+const log = createLogger("bot");
 
 // ============================================================
 // Discord Client
@@ -27,10 +30,10 @@ const client = new Client({
 client.on("messageCreate", async (message) => {
   if (message.author.bot) return;
 
-  console.log(`[Message] ${message.author.tag} (${message.author.id}): ${message.content.substring(0, 100)}`);
+  log.info("message received", { user: message.author.tag, userId: message.author.id, content: message.content.substring(0, 100) });
 
   if (!isAllowed(message.author.id)) {
-    console.log(`[Message] ユーザー ${message.author.id} は許可リストにありません`);
+    log.info("unauthorized user", { userId: message.author.id });
     return;
   }
 
@@ -41,14 +44,14 @@ client.on("messageCreate", async (message) => {
     content.startsWith(cmd)
   );
   if (commandKey) {
-    console.log(`[Command] ${commandKey}`);
+    log.info("command", { command: commandKey });
     await COMMANDS[commandKey](message);
     return;
   }
 
   // それ以外はClaude Codeへの指示として扱う
   if (content.length > 0) {
-    console.log(`[Claude] リクエスト受信: ${content.substring(0, 80)}`);
+    log.info("claude request", { content: content.substring(0, 80) });
     await handleClaudeRequest(message);
   }
 });
@@ -60,17 +63,13 @@ client.on("interactionCreate", handleInteraction);
 // ============================================================
 
 client.once("ready", () => {
-  console.log(`✅ Bot起動完了: ${client.user.tag}`);
-  console.log(`許可ユーザー: ${getAllowedUsers().join(", ")}`);
+  log.info("bot ready", { tag: client.user.tag, allowedUsers: getAllowedUsers() });
 
   const projects = projectManager.list();
   if (projects.length > 0) {
-    console.log("登録済みプロジェクト:");
-    projects.forEach((p) => console.log(`  - ${p.name}: ${p.path}`));
+    projects.forEach((p) => log.info("registered project", { name: p.name, path: p.path }));
   } else {
-    console.log(
-      "プロジェクト未登録。Discordで !register <名前> <パス> を実行してください"
-    );
+    log.info("no projects registered");
   }
 
   if (process.send) {
@@ -83,7 +82,7 @@ client.once("ready", () => {
 // ============================================================
 
 async function gracefulShutdown(reason) {
-  console.log(`[Shutdown] 開始: ${reason}`);
+  log.info("shutdown started", { reason });
 
   client.removeAllListeners("messageCreate");
   client.removeAllListeners("interactionCreate");
@@ -96,10 +95,10 @@ async function gracefulShutdown(reason) {
     await new Promise((r) => setTimeout(r, SHUTDOWN.POLL_INTERVAL_MS));
   }
 
-  console.log("[Shutdown] Discord切断中...");
+  log.info("disconnecting discord");
   await client.destroy();
 
-  console.log("[Shutdown] 完了");
+  log.info("shutdown complete");
   process.exit(0);
 }
 
