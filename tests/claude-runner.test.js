@@ -3,9 +3,21 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 // Mock the SDK before import
 vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
   query: vi.fn(),
+  createSdkMcpServer: vi.fn(() => ({ type: "sdk", name: "discord" })),
+  tool: vi.fn((_name, _desc, _schema, handler) => ({ name: _name, handler })),
 }));
 
-import { query } from "@anthropic-ai/claude-agent-sdk";
+vi.mock("zod/v4", () => ({
+  z: { string: () => ({ describe: () => ({}) }) },
+}));
+
+vi.mock("../question-bridge.js", () => ({
+  askQuestion: vi.fn(),
+  cancelPendingQuestion: vi.fn(),
+}));
+
+import { query, createSdkMcpServer } from "@anthropic-ai/claude-agent-sdk";
+import { cancelPendingQuestion } from "../question-bridge.js";
 import {
   runClaude,
   abortProcess,
@@ -219,6 +231,51 @@ describe("runClaude", () => {
     const result = await runClaude("test", "/project", { channelId: "test-channel" });
     expect(result.success).toBe(false);
     expect(result.error).toContain("no conversation found");
+  });
+
+  it("creates MCP server when channel is provided", async () => {
+    query.mockReturnValue(
+      mockQueryResult([
+        { type: "system", subtype: "init", session_id: "sess-1" },
+        { type: "result", subtype: "success", session_id: "sess-1", result: "ok" },
+      ])
+    );
+
+    const mockChannel = { id: "test-channel", send: vi.fn() };
+    await runClaude("test", "/project", { channelId: "test-channel", channel: mockChannel });
+
+    expect(createSdkMcpServer).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "discord" })
+    );
+    const opts = query.mock.calls[0][0].options;
+    expect(opts.mcpServers).toBeDefined();
+    expect(opts.systemPrompt).toBeDefined();
+  });
+
+  it("does not create MCP server when channel is not provided", async () => {
+    query.mockReturnValue(
+      mockQueryResult([
+        { type: "system", subtype: "init", session_id: "sess-1" },
+        { type: "result", subtype: "success", session_id: "sess-1", result: "ok" },
+      ])
+    );
+
+    await runClaude("test", "/project", { channelId: "test-channel" });
+
+    expect(createSdkMcpServer).not.toHaveBeenCalled();
+    const opts = query.mock.calls[0][0].options;
+    expect(opts.mcpServers).toBeUndefined();
+  });
+
+  it("cancels pending question on completion", async () => {
+    query.mockReturnValue(
+      mockQueryResult([
+        { type: "result", subtype: "success", session_id: "s1", result: "ok" },
+      ])
+    );
+
+    await runClaude("test", "/project", { channelId: "test-channel" });
+    expect(cancelPendingQuestion).toHaveBeenCalledWith("test-channel");
   });
 
   it("handles abort error", async () => {

@@ -1,5 +1,7 @@
-import { query } from "@anthropic-ai/claude-agent-sdk";
-import { CLAUDE, SESSION } from "./config.js";
+import { query, createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
+import { z } from "zod/v4";
+import { CLAUDE, SESSION, QUESTION } from "./config.js";
+import { askQuestion, cancelPendingQuestion } from "./question-bridge.js";
 import createLogger from "./utils/logger.js";
 
 const log = createLogger("claude");
@@ -24,6 +26,7 @@ const ALLOWED_TOOLS = [
   "Bash(head *)",
   "Bash(tail *)",
   "Bash(wc *)",
+  "mcp__discord__ask_user",
 ];
 
 // 30分無操作のセッションを自動クリア（5分ごとにチェック）
@@ -44,11 +47,12 @@ setInterval(() => {
  * @param {string} cwd - プロジェクトディレクトリ
  * @param {object} options
  * @param {string} options.channelId - Discordチャンネル ID
+ * @param {import('discord.js').TextChannel} [options.channel] - Discordチャンネル（質問機能用）
  * @param {number} options.timeout - タイムアウト（ms、デフォルト10分）
  * @returns {Promise<{success: boolean, output: string, error?: string, costUsd?: number, numTurns?: number}>}
  */
 export async function runClaude(prompt, cwd, options = {}) {
-  const { channelId, timeout = CLAUDE.TIMEOUT_MS, _retried = false } = options;
+  const { channelId, channel, timeout = CLAUDE.TIMEOUT_MS, _retried = false } = options;
 
   log.info("execution started", { cwd, prompt: prompt.substring(0, 80) });
 
@@ -79,6 +83,33 @@ export async function runClaude(prompt, cwd, options = {}) {
   }, timeout);
 
   try {
+    // Discord チャンネルがあれば ask_user ツール付き MCP サーバーを作成
+    let mcpServers;
+    if (channel) {
+      const discordMcp = createSdkMcpServer({
+        name: "discord",
+        tools: [
+          tool(
+            "ask_user",
+            "Discordのユーザーに質問を送信し、回答を待つ。追加情報や確認が必要な場合に使用。",
+            { question: z.string().describe("ユーザーへの質問内容") },
+            async ({ question }) => {
+              try {
+                const answer = await askQuestion(channel, question);
+                return { content: [{ type: "text", text: answer }] };
+              } catch (err) {
+                return {
+                  content: [{ type: "text", text: `質問の送信に失敗: ${err.message}` }],
+                  isError: true,
+                };
+              }
+            }
+          ),
+        ],
+      });
+      mcpServers = { discord: discordMcp };
+    }
+
     const queryOptions = {
       allowedTools: ALLOWED_TOOLS,
       permissionMode: "bypassPermissions",
@@ -86,6 +117,18 @@ export async function runClaude(prompt, cwd, options = {}) {
       cwd,
       maxTurns: CLAUDE.MAX_TURNS,
       abortController: session.abortController,
+      ...(mcpServers && { mcpServers }),
+      ...(channel && {
+        systemPrompt: {
+          type: "preset",
+          preset: "claude_code",
+          append: "mcp__discord__ask_user ツールを使ってユーザーに質問できます。不明点や確認が必要な場合に使用してください。不要な質問は避けてください。",
+        },
+      }),
+      env: {
+        ...process.env,
+        CLAUDE_CODE_STREAM_CLOSE_TIMEOUT: String(QUESTION.TIMEOUT_MS + 30000),
+      },
     };
 
     // 既存セッションがあれば resume
@@ -152,6 +195,10 @@ export async function runClaude(prompt, cwd, options = {}) {
     session.running = false;
     session.lastActivity = Date.now();
     session.abortController = null;
+    // 未回答の質問があればキャンセル
+    if (channelId) {
+      cancelPendingQuestion(channelId);
+    }
   }
 }
 

@@ -4,7 +4,8 @@ import { COMMANDS } from "./handlers/commands.js";
 import { handleInteraction } from "./handlers/interactions.js";
 import { handleClaudeRequest } from "./handlers/claude-request.js";
 import { isAllowed, getAllowedUsers } from "./utils/permissions.js";
-import { abortAllSessions, getActiveSessions } from "./claude-runner.js";
+import { abortAllSessions, abortProcess, getActiveSessions } from "./claude-runner.js";
+import { hasPendingQuestion, handleReply, cancelAllPendingQuestions } from "./question-bridge.js";
 import projectManager from "./project-manager.js";
 import { SHUTDOWN } from "./config.js";
 import createLogger from "./utils/logger.js";
@@ -38,6 +39,20 @@ client.on("messageCreate", async (message) => {
   }
 
   const content = message.content.trim();
+
+  // 未回答の質問がある場合 → 回答として処理（!abort は例外として中断を許可）
+  if (hasPendingQuestion(message.channel.id)) {
+    if (content === "!abort") {
+      log.info("abort during question", { channelId: message.channel.id });
+      abortProcess(message.channel.id);
+      await message.reply("⏹️ 中断をリクエストしました");
+      return;
+    }
+    log.info("question reply", { channelId: message.channel.id, content: content.substring(0, 80) });
+    handleReply(message.channel.id, content);
+    await message.react("✅").catch(() => {});
+    return;
+  }
 
   // コマンド処理
   const commandKey = Object.keys(COMMANDS).find((cmd) =>
@@ -87,6 +102,7 @@ async function gracefulShutdown(reason) {
   client.removeAllListeners("messageCreate");
   client.removeAllListeners("interactionCreate");
 
+  cancelAllPendingQuestions();
   abortAllSessions();
 
   const start = Date.now();

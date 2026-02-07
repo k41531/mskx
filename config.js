@@ -17,6 +17,7 @@ export const DISCORD = {
 export const COLORS = {
   SUCCESS: 0x00ae86,
   PRIMARY: 0x5865f2,
+  QUESTION: 0xe67e22, // 質問通知（オレンジ）
 };
 
 // Claude 実行設定
@@ -29,6 +30,11 @@ export const CLAUDE = {
 export const SESSION = {
   TIMEOUT_MS: 30 * 60 * 1000, // 30分アイドルタイムアウト
   CLEANUP_INTERVAL_MS: 5 * 60 * 1000, // 5分ごとにクリーンアップ
+};
+
+// 質問ブリッジ設定
+export const QUESTION = {
+  TIMEOUT_MS: 2 * 60 * 1000, // 2分
 };
 
 // グレースフルシャットダウン

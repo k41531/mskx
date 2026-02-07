@@ -54,6 +54,7 @@ export async function handleClaudeRequest(message) {
     const result = await runClaude(message.content, project.path, {
       timeout: CLAUDE.TIMEOUT_MS,
       channelId: message.channel.id,
+      channel: message.channel,
     });
 
     log.info("execution completed", { success: result.success, outputLength: result.output?.length || 0, costUsd: result.costUsd || 0, numTurns: result.numTurns || 0 });
