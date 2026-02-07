@@ -8,7 +8,13 @@ import {
   ButtonStyle,
   codeBlock,
 } from "discord.js";
-import { runClaude } from "./claude-runner.js";
+import {
+  runClaude,
+  abortProcess,
+  resetSession,
+  getSessionInfo,
+  isRunning,
+} from "./claude-runner.js";
 import * as git from "./git-manager.js";
 import projectManager from "./project-manager.js";
 
@@ -27,9 +33,6 @@ const client = new Client({
     GatewayIntentBits.MessageContent,
   ],
 });
-
-// チャンネルごとの実行状態
-const channelState = new Map();
 
 // ============================================================
 // ユーティリティ
@@ -112,6 +115,8 @@ const COMMANDS = {
   "!commit": handleManualCommit,
   "!discard": handleDiscard,
   "!abort": handleAbort,
+  "!reset": handleReset,
+  "!session": handleSession,
 };
 
 async function handleHelp(message) {
@@ -142,6 +147,13 @@ async function handleHelp(message) {
           "`!log` — 直近のコミット一覧",
           "`!commit <メッセージ>` — 手動コミット",
           "`!discard` — 未コミットの変更を破棄",
+        ].join("\n"),
+      },
+      {
+        name: "🔄 セッション管理",
+        value: [
+          "`!reset` — セッションをリセット（会話履歴クリア）",
+          "`!session` — 現在のセッション情報を表示",
         ].join("\n"),
       }
     )
@@ -268,14 +280,37 @@ async function handleDiscard(message) {
 }
 
 async function handleAbort(message) {
-  const state = channelState.get(message.channel.id);
-  if (state?.running) {
-    // TODO: abortProcess の実装を改善
-    state.aborted = true;
+  const aborted = abortProcess(message.channel.id);
+  if (aborted) {
     await message.reply("⏹️ 中断をリクエストしました");
   } else {
     await message.reply("実行中のタスクはありません");
   }
+}
+
+async function handleReset(message) {
+  resetSession(message.channel.id);
+  await message.reply("🔄 セッションをリセットしました。次のメッセージから新しい会話が始まります");
+}
+
+async function handleSession(message) {
+  const info = getSessionInfo(message.channel.id);
+  if (!info) {
+    await message.reply("このチャンネルにアクティブなセッションはありません");
+    return;
+  }
+
+  const embed = new EmbedBuilder()
+    .setTitle("🔄 セッション情報")
+    .addFields(
+      { name: "Session ID", value: info.sessionId || "(未開始)", inline: true },
+      { name: "ステータス", value: info.running ? "実行中" : "待機中", inline: true },
+      { name: "アイドル時間", value: `${info.idleMinutes} 分`, inline: true },
+      { name: "最終アクティビティ", value: info.lastActivity, inline: false },
+    )
+    .setColor(0x5865f2);
+
+  await message.reply({ embeds: [embed] });
 }
 
 // ============================================================
@@ -292,13 +327,10 @@ async function handleClaudeRequest(message) {
   }
 
   // 同時実行を防止
-  const state = channelState.get(message.channel.id);
-  if (state?.running) {
+  if (isRunning(message.channel.id)) {
     await message.reply("⏳ 前のタスクがまだ実行中です。`!abort` で中断できます");
     return;
   }
-
-  channelState.set(message.channel.id, { running: true, aborted: false });
 
   // 実行中リアクション
   await message.react("⏳");
@@ -310,7 +342,7 @@ async function handleClaudeRequest(message) {
       channelId: message.channel.id,
     });
 
-    console.log(`[Claude] 実行完了: success=${result.success}, output=${result.output?.length || 0}文字`);
+    console.log(`[Claude] 実行完了: success=${result.success}, output=${result.output?.length || 0}文字, cost=$${result.costUsd?.toFixed(4) || 0}, turns=${result.numTurns || 0}`);
     if (result.error) console.log(`[Claude] エラー: ${result.error.substring(0, 300)}`);
 
     // 完了リアクション
@@ -343,8 +375,6 @@ async function handleClaudeRequest(message) {
     await message.reactions.removeAll().catch(() => {});
     await message.react("💥");
     await message.reply(`💥 予期しないエラー: ${e.message}`);
-  } finally {
-    channelState.set(message.channel.id, { running: false, aborted: false });
   }
 }
 
