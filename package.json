@@ -5,7 +5,8 @@
   "type": "module",
   "main": "index.js",
   "scripts": {
-    "start": "node index.js",
+    "start": "node launcher.js",
+    "start:direct": "node index.js",
     "dev": "node --watch index.js"
   },
   "dependencies": {

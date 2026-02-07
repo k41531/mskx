@@ -14,6 +14,8 @@ import {
   resetSession,
   getSessionInfo,
   isRunning,
+  abortAllSessions,
+  getActiveSessions,
 } from "./claude-runner.js";
 import * as git from "./git-manager.js";
 import projectManager from "./project-manager.js";
@@ -503,6 +505,54 @@ client.once("ready", () => {
       "プロジェクト未登録。Discordで !register <名前> <パス> を実行してください"
     );
   }
+
+  // ランチャーに起動完了を通知
+  if (process.send) {
+    process.send({ type: "ready" });
+  }
 });
+
+// ============================================================
+// グレースフルシャットダウン
+// ============================================================
+
+async function gracefulShutdown(reason) {
+  console.log(`[Shutdown] 開始: ${reason}`);
+
+  // 新規メッセージ受付を停止
+  client.removeAllListeners("messageCreate");
+  client.removeAllListeners("interactionCreate");
+
+  // 実行中の全Claudeタスクを中断
+  abortAllSessions();
+
+  // タスク終了を最大5秒待機
+  const start = Date.now();
+  while (Date.now() - start < 5000) {
+    if (![...getActiveSessions()].some((s) => s.running)) break;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+
+  // Discord接続を切断
+  console.log("[Shutdown] Discord切断中...");
+  await client.destroy();
+
+  console.log("[Shutdown] 完了");
+  process.exit(0);
+}
+
+// ランチャーからのシャットダウン要求 (IPC)
+process.on("message", (msg) => {
+  if (msg?.type === "shutdown") {
+    gracefulShutdown("ランチャーからの再起動要求");
+  }
+});
+
+process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
+process.on("SIGINT", () => gracefulShutdown("SIGINT"));
+
+// ============================================================
+// 起動
+// ============================================================
 
 client.login(process.env.DISCORD_TOKEN);

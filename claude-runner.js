@@ -196,3 +196,22 @@ export function isRunning(channelId) {
   const session = sessions.get(channelId);
   return session?.running || false;
 }
+
+/**
+ * 全セッションの実行中タスクを中断（グレースフルシャットダウン用）
+ */
+export function abortAllSessions() {
+  for (const [channelId, session] of sessions) {
+    if (session.running && session.abortController) {
+      console.log(`[Session] シャットダウンのため中断: channel ${channelId}`);
+      session.abortController.abort();
+    }
+  }
+}
+
+/**
+ * アクティブなセッション一覧を取得
+ */
+export function getActiveSessions() {
+  return sessions.values();
+}
