@@ -19,6 +19,7 @@ import {
 } from "./claude-runner.js";
 import * as git from "./git-manager.js";
 import projectManager from "./project-manager.js";
+import { DISCORD, COLORS, CLAUDE, SHUTDOWN } from "./config.js";
 
 // ============================================================
 // 設定
@@ -48,7 +49,7 @@ function isAllowed(userId) {
  * Discordのメッセージ文字数制限に合わせて分割送信
  */
 async function sendLong(channel, text, prefix = "") {
-  const MAX = 1900;
+  const MAX = DISCORD.MAX_MESSAGE_LENGTH;
   const fullText = prefix + text;
 
   if (fullText.length <= MAX) {
@@ -76,12 +77,12 @@ async function sendLong(channel, text, prefix = "") {
 async function sendConfirmation(channel, summary, diffStat) {
   const embed = new EmbedBuilder()
     .setTitle("✅ 実行完了 — コミットしますか？")
-    .setDescription(summary.substring(0, 4000))
+    .setDescription(summary.substring(0, DISCORD.MAX_EMBED_DESCRIPTION))
     .addFields({
       name: "変更ファイル",
-      value: codeBlock(diffStat.substring(0, 1000)),
+      value: codeBlock(diffStat.substring(0, DISCORD.MAX_FIELD_VALUE)),
     })
-    .setColor(0x00ae86)
+    .setColor(COLORS.SUCCESS)
     .setTimestamp();
 
   const row = new ActionRowBuilder().addComponents(
@@ -159,7 +160,7 @@ async function handleHelp(message) {
         ].join("\n"),
       }
     )
-    .setColor(0x5865f2);
+    .setColor(COLORS.PRIMARY);
 
   await message.reply({ embeds: [embed] });
 }
@@ -310,7 +311,7 @@ async function handleSession(message) {
       { name: "アイドル時間", value: `${info.idleMinutes} 分`, inline: true },
       { name: "最終アクティビティ", value: info.lastActivity, inline: false },
     )
-    .setColor(0x5865f2);
+    .setColor(COLORS.PRIMARY);
 
   await message.reply({ embeds: [embed] });
 }
@@ -340,19 +341,19 @@ async function handleClaudeRequest(message) {
   try {
     console.log(`[Claude] 実行開始: project=${project.name}, path=${project.path}`);
     const result = await runClaude(message.content, project.path, {
-      timeout: 10 * 60 * 1000, // 10分
+      timeout: CLAUDE.TIMEOUT_MS,
       channelId: message.channel.id,
     });
 
     console.log(`[Claude] 実行完了: success=${result.success}, output=${result.output?.length || 0}文字, cost=$${result.costUsd?.toFixed(4) || 0}, turns=${result.numTurns || 0}`);
-    if (result.error) console.log(`[Claude] エラー: ${result.error.substring(0, 300)}`);
+    if (result.error) console.log(`[Claude] エラー: ${result.error.substring(0, DISCORD.MAX_LOG_DISPLAY)}`);
 
     // 完了リアクション
     await message.reactions.removeAll().catch(() => {});
     await message.react(result.success ? "✅" : "❌");
 
     if (!result.success && result.error) {
-      await message.reply(`❌ **エラー**\n${codeBlock(result.error.substring(0, 1500))}`);
+      await message.reply(`❌ **エラー**\n${codeBlock(result.error.substring(0, DISCORD.MAX_ERROR_DISPLAY))}`);
       return;
     }
 
@@ -367,7 +368,7 @@ async function handleClaudeRequest(message) {
       if (files.length > 0) {
         const diffStat = git.getDiffStat(project.path);
         const summary =
-          result.output.substring(0, 500) || "Claude Code による変更";
+          result.output.substring(0, DISCORD.MAX_SUMMARY_DISPLAY) || "Claude Code による変更";
         await sendConfirmation(message.channel, summary, diffStat);
       } else {
         await message.channel.send("ℹ️ ファイルの変更はありませんでした");
@@ -440,7 +441,7 @@ client.on("interactionCreate", async (interaction) => {
       try {
         // コミットメッセージをClaude Codeに生成させる（シンプルに差分から）
         const diffStat = git.getDiffStat(project.path);
-        const commitMsg = `feat: update via Discord Claude Dev\n\n${diffStat.substring(0, 200)}`;
+        const commitMsg = `feat: update via Discord Claude Dev\n\n${diffStat.substring(0, DISCORD.MAX_COMMIT_DIFF_DISPLAY)}`;
         const result = git.commitAndPush(project.path, commitMsg);
         const icon = result.success ? (result.pushed === false ? "⚠️" : "✅") : "⚠️";
         await interaction.update({
@@ -529,9 +530,9 @@ async function gracefulShutdown(reason) {
 
   // タスク終了を最大5秒待機
   const start = Date.now();
-  while (Date.now() - start < 5000) {
+  while (Date.now() - start < SHUTDOWN.WAIT_TIMEOUT_MS) {
     if (![...getActiveSessions()].some((s) => s.running)) break;
-    await new Promise((r) => setTimeout(r, 200));
+    await new Promise((r) => setTimeout(r, SHUTDOWN.POLL_INTERVAL_MS));
   }
 
   // Discord接続を切断

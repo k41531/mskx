@@ -1,8 +1,8 @@
 import { query } from "@anthropic-ai/claude-agent-sdk";
+import { CLAUDE, SESSION } from "./config.js";
 
 // セッション管理: channelId → { sessionId, lastActivity, running, abortController }
 const sessions = new Map();
-const SESSION_TIMEOUT_MS = 30 * 60 * 1000; // 30分
 
 // 許可するツール（git commit/push/rm -rf/sudo は除外）
 const ALLOWED_TOOLS = [
@@ -27,12 +27,12 @@ const ALLOWED_TOOLS = [
 setInterval(() => {
   const now = Date.now();
   for (const [channelId, session] of sessions) {
-    if (!session.running && now - session.lastActivity > SESSION_TIMEOUT_MS) {
+    if (!session.running && now - session.lastActivity > SESSION.TIMEOUT_MS) {
       sessions.delete(channelId);
       console.log(`[Session] Auto-cleared idle session for channel ${channelId}`);
     }
   }
-}, 5 * 60 * 1000);
+}, SESSION.CLEANUP_INTERVAL_MS);
 
 /**
  * Claude Code SDK を使って指示を実行する
@@ -45,7 +45,7 @@ setInterval(() => {
  * @returns {Promise<{success: boolean, output: string, error?: string, costUsd?: number, numTurns?: number}>}
  */
 export async function runClaude(prompt, cwd, options = {}) {
-  const { channelId, timeout = 10 * 60 * 1000, _retried = false } = options;
+  const { channelId, timeout = CLAUDE.TIMEOUT_MS, _retried = false } = options;
 
   console.log(`[Claude] 実行開始: cwd=${cwd}, prompt="${prompt.substring(0, 80)}..."`);
 
@@ -81,7 +81,7 @@ export async function runClaude(prompt, cwd, options = {}) {
       permissionMode: "bypassPermissions",
       allowDangerouslySkipPermissions: true,
       cwd,
-      maxTurns: 30,
+      maxTurns: CLAUDE.MAX_TURNS,
       abortController: session.abortController,
     };
 
