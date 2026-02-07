@@ -16,8 +16,14 @@ vi.mock("../question-bridge.js", () => ({
   cancelPendingQuestion: vi.fn(),
 }));
 
+vi.mock("../session-store.js", () => ({
+  loadSessions: vi.fn(() => new Map()),
+  saveSessions: vi.fn(),
+}));
+
 import { query, createSdkMcpServer } from "@anthropic-ai/claude-agent-sdk";
 import { cancelPendingQuestion } from "../question-bridge.js";
+import { saveSessions } from "../session-store.js";
 import {
   runClaude,
   abortProcess,
@@ -410,6 +416,66 @@ describe("abortAllSessions", () => {
     // Clean up
     resolvers.forEach((r) => r());
     await Promise.allSettled([exec1, exec2]);
+  });
+});
+
+describe("session persistence", () => {
+  it("calls saveSessions when sessionId is captured on init", async () => {
+    query.mockReturnValue(
+      mockQueryResult([
+        { type: "system", subtype: "init", session_id: "sess-new" },
+        { type: "result", subtype: "success", session_id: "sess-new", result: "ok" },
+      ])
+    );
+
+    await runClaude("test", "/project", { channelId: "test-channel" });
+
+    expect(saveSessions).toHaveBeenCalled();
+  });
+
+  it("calls saveSessions on resetSession", async () => {
+    query.mockReturnValue(
+      mockQueryResult([
+        { type: "result", subtype: "success", session_id: "s1", result: "ok" },
+      ])
+    );
+    await runClaude("test", "/project", { channelId: "ch1" });
+
+    saveSessions.mockClear();
+    resetSession("ch1");
+
+    expect(saveSessions).toHaveBeenCalled();
+  });
+
+  it("calls saveSessions when stale session is cleared", async () => {
+    // First call establishes a session
+    query.mockReturnValueOnce(
+      mockQueryResult([
+        { type: "system", subtype: "init", session_id: "sess-old" },
+        { type: "result", subtype: "success", session_id: "sess-old", result: "ok" },
+      ])
+    );
+    await runClaude("first", "/project", { channelId: "test-channel" });
+
+    saveSessions.mockClear();
+
+    // Second call triggers stale session error then retries
+    let callCount = 0;
+    query.mockImplementation(() => {
+      callCount++;
+      if (callCount === 1) {
+        throw new Error("no conversation found for session");
+      }
+      return mockQueryResult([
+        { type: "system", subtype: "init", session_id: "sess-fresh" },
+        { type: "result", subtype: "success", session_id: "sess-fresh", result: "retried" },
+      ]);
+    });
+
+    await runClaude("second", "/project", { channelId: "test-channel" });
+
+    // saveSessions should be called: once for clearing stale sessionId, once for new init
+    expect(saveSessions).toHaveBeenCalled();
   });
 });
 

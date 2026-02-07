@@ -2,12 +2,23 @@ import { query, createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk"
 import { z } from "zod/v4";
 import { CLAUDE, SESSION, QUESTION } from "./config.js";
 import { askQuestion, cancelPendingQuestion } from "./question-bridge.js";
+import { loadSessions, saveSessions } from "./session-store.js";
 import createLogger from "./utils/logger.js";
 
 const log = createLogger("claude");
 
 // セッション管理: channelId → { sessionId, lastActivity, running, abortController }
+// 起動時にディスクから復元し、ランタイム専用フィールドを付与
+const persisted = loadSessions(SESSION.TIMEOUT_MS);
 const sessions = new Map();
+for (const [channelId, data] of persisted) {
+  sessions.set(channelId, {
+    sessionId: data.sessionId,
+    lastActivity: data.lastActivity,
+    running: false,
+    abortController: null,
+  });
+}
 
 // 許可するツール（git commit/push/rm -rf/sudo は除外）
 const ALLOWED_TOOLS = [
@@ -32,11 +43,16 @@ const ALLOWED_TOOLS = [
 // 30分無操作のセッションを自動クリア（5分ごとにチェック）
 setInterval(() => {
   const now = Date.now();
+  let changed = false;
   for (const [channelId, session] of sessions) {
     if (!session.running && now - session.lastActivity > SESSION.TIMEOUT_MS) {
       sessions.delete(channelId);
       log.info("auto-cleared idle session", { channelId });
+      changed = true;
     }
+  }
+  if (changed) {
+    saveSessions(sessions);
   }
 }, SESSION.CLEANUP_INTERVAL_MS);
 
@@ -147,12 +163,18 @@ export async function runClaude(prompt, cwd, options = {}) {
       // セッションIDを取得
       if (message.type === "system" && message.subtype === "init") {
         session.sessionId = message.session_id;
+        saveSessions(sessions);
         log.info("session initialized", { sessionId: session.sessionId });
       }
 
       // 最終結果
       if (message.type === "result") {
-        session.sessionId = message.session_id;
+        if (session.sessionId !== message.session_id) {
+          session.sessionId = message.session_id;
+          saveSessions(sessions);
+        } else {
+          session.sessionId = message.session_id;
+        }
         costUsd = message.total_cost_usd || 0;
         numTurns = message.num_turns || 0;
 
@@ -182,6 +204,7 @@ export async function runClaude(prompt, cwd, options = {}) {
     if (!_retried && (msg.includes("no conversation found") || msg.includes("session not found"))) {
       log.warn("stale session, resetting and retrying", { channelId });
       session.sessionId = null;
+      saveSessions(sessions);
       session.running = false;
       session.abortController = null;
       clearTimeout(timer);
@@ -223,6 +246,7 @@ export function resetSession(channelId) {
     session.abortController?.abort();
   }
   sessions.delete(channelId);
+  saveSessions(sessions);
 }
 
 /**
