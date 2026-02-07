@@ -2,9 +2,10 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 vi.mock("child_process", () => ({
   execSync: vi.fn(),
+  execFileSync: vi.fn(),
 }));
 
-import { execSync } from "child_process";
+import { execSync, execFileSync } from "child_process";
 import {
   isGitRepo,
   getStatus,
@@ -123,8 +124,8 @@ describe("commitAndPush", () => {
     execSync
       .mockReturnValueOnce("") // git add -A
       .mockReturnValueOnce("M file.js\n") // git status --porcelain
-      .mockReturnValueOnce("") // git commit
       .mockReturnValueOnce("pushed\n"); // git push
+    execFileSync.mockReturnValueOnce(""); // git commit
     const result = commitAndPush("/repo", "test commit");
     expect(result.success).toBe(true);
     expect(result.message).toContain("コミット & プッシュ完了");
@@ -142,51 +143,57 @@ describe("commitAndPush", () => {
   it("returns success:true even when push fails (current behavior)", () => {
     execSync
       .mockReturnValueOnce("") // git add -A
-      .mockReturnValueOnce("M file.js\n") // git status --porcelain
-      .mockReturnValueOnce("") // git commit
-      .mockImplementationOnce(() => {
-        throw new Error("push rejected");
-      }); // git push
+      .mockReturnValueOnce("M file.js\n"); // git status --porcelain
+    execFileSync.mockReturnValueOnce(""); // git commit
+    execSync.mockImplementationOnce(() => {
+      throw new Error("push rejected");
+    }); // git push
     const result = commitAndPush("/repo", "test");
     expect(result.success).toBe(true);
     expect(result.message).toContain("プッシュ失敗");
   });
 
-  it("escapes double quotes in commit message", () => {
+  it("uses execFileSync with argument array for commit (no shell injection)", () => {
     execSync
       .mockReturnValueOnce("") // git add -A
-      .mockReturnValueOnce("M file.js\n") // git status --porcelain
-      .mockReturnValueOnce("") // git commit
-      .mockReturnValueOnce(""); // git push
+      .mockReturnValueOnce("M file.js\n"); // git status --porcelain
+    execFileSync.mockReturnValueOnce(""); // git commit
+    execSync.mockReturnValueOnce(""); // git push
     commitAndPush("/repo", 'message with "quotes"');
-    // 3rd call is the commit command
-    const commitCall = execSync.mock.calls[2][0];
-    expect(commitCall).toContain('\\"quotes\\"');
+    expect(execFileSync).toHaveBeenCalledWith(
+      "git",
+      ["commit", "-m", 'message with "quotes"'],
+      expect.objectContaining({ cwd: "/repo" })
+    );
   });
 
-  // セキュリティテスト: 現行動作を記録（Commit 5 で修正予定）
-  it("SECURITY: backticks pass through current sanitization", () => {
+  // セキュリティテスト: execFileSync で引数配列渡しなのでインジェクション不可
+  it("SECURITY: backticks are passed as literal string via execFileSync", () => {
     execSync
       .mockReturnValueOnce("") // git add -A
-      .mockReturnValueOnce("M file.js\n") // git status --porcelain
-      .mockReturnValueOnce("") // git commit
-      .mockReturnValueOnce(""); // git push
+      .mockReturnValueOnce("M file.js\n"); // git status --porcelain
+    execFileSync.mockReturnValueOnce(""); // git commit
+    execSync.mockReturnValueOnce(""); // git push
     commitAndPush("/repo", "test `whoami`");
-    const commitCall = execSync.mock.calls[2][0];
-    // Current behavior: backticks are NOT escaped (vulnerability)
-    expect(commitCall).toContain("`whoami`");
+    expect(execFileSync).toHaveBeenCalledWith(
+      "git",
+      ["commit", "-m", "test `whoami`"],
+      expect.objectContaining({ cwd: "/repo" })
+    );
   });
 
-  it("SECURITY: $() passes through current sanitization", () => {
+  it("SECURITY: $() is passed as literal string via execFileSync", () => {
     execSync
       .mockReturnValueOnce("") // git add -A
-      .mockReturnValueOnce("M file.js\n") // git status --porcelain
-      .mockReturnValueOnce("") // git commit
-      .mockReturnValueOnce(""); // git push
+      .mockReturnValueOnce("M file.js\n"); // git status --porcelain
+    execFileSync.mockReturnValueOnce(""); // git commit
+    execSync.mockReturnValueOnce(""); // git push
     commitAndPush("/repo", "test $(rm -rf /)");
-    const commitCall = execSync.mock.calls[2][0];
-    // Current behavior: $() is NOT escaped (vulnerability)
-    expect(commitCall).toContain("$(rm -rf /)");
+    expect(execFileSync).toHaveBeenCalledWith(
+      "git",
+      ["commit", "-m", "test $(rm -rf /)"],
+      expect.objectContaining({ cwd: "/repo" })
+    );
   });
 });
 
@@ -198,18 +205,43 @@ describe("getCurrentBranch", () => {
 });
 
 describe("getRecentLogs", () => {
-  it("passes default count 5", () => {
-    execSync.mockReturnValue("abc1234 initial commit (2 hours ago)\n");
+  it("uses execFileSync with default count 5", () => {
+    execFileSync.mockReturnValue("abc1234 initial commit (2 hours ago)\n");
     getRecentLogs("/repo");
-    const cmd = execSync.mock.calls[0][0];
-    expect(cmd).toContain("-5");
+    expect(execFileSync).toHaveBeenCalledWith(
+      "git",
+      expect.arrayContaining(["-5"]),
+      expect.objectContaining({ cwd: "/repo" })
+    );
   });
 
-  it("passes custom count", () => {
-    execSync.mockReturnValue("");
+  it("passes custom count via argument array", () => {
+    execFileSync.mockReturnValue("");
     getRecentLogs("/repo", 10);
-    const cmd = execSync.mock.calls[0][0];
-    expect(cmd).toContain("-10");
+    expect(execFileSync).toHaveBeenCalledWith(
+      "git",
+      expect.arrayContaining(["-10"]),
+      expect.any(Object)
+    );
+  });
+
+  it("clamps count to valid range", () => {
+    execFileSync.mockReturnValue("");
+    getRecentLogs("/repo", -5);
+    expect(execFileSync).toHaveBeenCalledWith(
+      "git",
+      expect.arrayContaining(["-1"]),
+      expect.any(Object)
+    );
+
+    execFileSync.mockClear();
+    execFileSync.mockReturnValue("");
+    getRecentLogs("/repo", 999);
+    expect(execFileSync).toHaveBeenCalledWith(
+      "git",
+      expect.arrayContaining(["-100"]),
+      expect.any(Object)
+    );
   });
 });
 
