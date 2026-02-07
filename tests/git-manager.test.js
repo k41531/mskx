@@ -131,16 +131,27 @@ describe("commitAndPush", () => {
     expect(result.message).toContain("コミット & プッシュ完了");
   });
 
-  it("returns success:false when no changes to commit", () => {
+  it("returns pushed:true on successful push", () => {
+    execSync
+      .mockReturnValueOnce("") // git add -A
+      .mockReturnValueOnce("M file.js\n") // git status --porcelain
+      .mockReturnValueOnce("pushed\n"); // git push
+    execFileSync.mockReturnValueOnce(""); // git commit
+    const result = commitAndPush("/repo", "test commit");
+    expect(result.pushed).toBe(true);
+  });
+
+  it("returns success:false, pushed:false when no changes to commit", () => {
     execSync
       .mockReturnValueOnce("") // git add -A
       .mockReturnValueOnce(""); // git status --porcelain (empty)
     const result = commitAndPush("/repo", "test");
     expect(result.success).toBe(false);
+    expect(result.pushed).toBe(false);
     expect(result.message).toBe("コミットする変更がありません");
   });
 
-  it("returns success:true even when push fails (current behavior)", () => {
+  it("returns success:true, pushed:false when push fails", () => {
     execSync
       .mockReturnValueOnce("") // git add -A
       .mockReturnValueOnce("M file.js\n"); // git status --porcelain
@@ -150,6 +161,7 @@ describe("commitAndPush", () => {
     }); // git push
     const result = commitAndPush("/repo", "test");
     expect(result.success).toBe(true);
+    expect(result.pushed).toBe(false);
     expect(result.message).toContain("プッシュ失敗");
   });
 

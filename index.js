@@ -442,9 +442,10 @@ client.on("interactionCreate", async (interaction) => {
         const diffStat = git.getDiffStat(project.path);
         const commitMsg = `feat: update via Discord Claude Dev\n\n${diffStat.substring(0, 200)}`;
         const result = git.commitAndPush(project.path, commitMsg);
+        const icon = result.success ? (result.pushed === false ? "⚠️" : "✅") : "⚠️";
         await interaction.update({
           content: result.success
-            ? `✅ **コミット完了**\n${codeBlock(result.message)}`
+            ? `${icon} **コミット完了**\n${codeBlock(result.message)}`
             : `⚠️ ${result.message}`,
           embeds: [],
           components: [],
