@@ -20,6 +20,9 @@ for (const [channelId, data] of persisted) {
   });
 }
 
+/** 起動時に復元されたセッション数（クラッシュ復旧の判定に使用） */
+export const restoredSessionCount = persisted.size;
+
 // 許可するツール（git commit/push/rm -rf/sudo は除外）
 const ALLOWED_TOOLS = [
   "Read",

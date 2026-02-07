@@ -37,6 +37,11 @@ export const QUESTION = {
   TIMEOUT_MS: 2 * 60 * 1000, // 2分
 };
 
+// 起動通知
+export const NOTIFY = {
+  CHANNEL_ID: process.env.NOTIFY_CHANNEL_ID || "",
+};
+
 // グレースフルシャットダウン
 export const SHUTDOWN = {
   WAIT_TIMEOUT_MS: 5000,

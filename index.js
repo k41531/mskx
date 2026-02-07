@@ -4,11 +4,14 @@ import { COMMANDS } from "./handlers/commands.js";
 import { handleInteraction } from "./handlers/interactions.js";
 import { handleClaudeRequest } from "./handlers/claude-request.js";
 import { isAllowed, getAllowedUsers } from "./utils/permissions.js";
-import { abortAllSessions, abortProcess, getActiveSessions } from "./claude-runner.js";
+import { abortAllSessions, abortProcess, getActiveSessions, restoredSessionCount } from "./claude-runner.js";
 import { hasPendingQuestion, handleReply, cancelAllPendingQuestions } from "./question-bridge.js";
 import projectManager from "./project-manager.js";
-import { SHUTDOWN } from "./config.js";
+import { SHUTDOWN, NOTIFY } from "./config.js";
+import { acquireLock, releaseLock } from "./utils/pid-lock.js";
 import createLogger from "./utils/logger.js";
+
+const BOT_LOCK_PATH = new URL(".bot.pid", import.meta.url).pathname;
 
 const log = createLogger("bot");
 
@@ -77,7 +80,7 @@ client.on("interactionCreate", handleInteraction);
 // 起動
 // ============================================================
 
-client.once("ready", () => {
+client.once("ready", async () => {
   log.info("bot ready", { tag: client.user.tag, allowedUsers: getAllowedUsers() });
 
   const projects = projectManager.list();
@@ -90,6 +93,23 @@ client.once("ready", () => {
   if (process.send) {
     process.send({ type: "ready" });
   }
+
+  // 起動通知
+  if (NOTIFY.CHANNEL_ID) {
+    try {
+      const ch = await client.channels.fetch(NOTIFY.CHANNEL_ID);
+      if (ch?.isTextBased()) {
+        const isCrashRecovery = restoredSessionCount > 0;
+        const msg = isCrashRecovery
+          ? `🔄 クラッシュから復旧しました（復元セッション: ${restoredSessionCount}件）`
+          : "✅ Bot が起動しました";
+        await ch.send(msg);
+        log.info("startup notification sent", { isCrashRecovery, restoredSessionCount });
+      }
+    } catch (e) {
+      log.warn("failed to send startup notification", { error: e.message });
+    }
+  }
 });
 
 // ============================================================
@@ -98,6 +118,18 @@ client.once("ready", () => {
 
 async function gracefulShutdown(reason) {
   log.info("shutdown started", { reason });
+
+  // シャットダウン通知
+  if (NOTIFY.CHANNEL_ID) {
+    try {
+      const ch = await client.channels.fetch(NOTIFY.CHANNEL_ID);
+      if (ch?.isTextBased()) {
+        await ch.send(`⏹️ Bot をシャットダウンしています（理由: ${reason}）`);
+      }
+    } catch (_) {
+      // 通知失敗は無視（シャットダウンを妨げない）
+    }
+  }
 
   client.removeAllListeners("messageCreate");
   client.removeAllListeners("interactionCreate");
@@ -115,6 +147,7 @@ async function gracefulShutdown(reason) {
   await client.destroy();
 
   log.info("shutdown complete");
+  releaseLock(BOT_LOCK_PATH);
   process.exit(0);
 }
 
@@ -126,9 +159,11 @@ process.on("message", (msg) => {
 
 process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
 process.on("SIGINT", () => gracefulShutdown("SIGINT"));
+process.on("exit", () => releaseLock(BOT_LOCK_PATH));
 
 // ============================================================
 // 起動
 // ============================================================
 
+acquireLock(BOT_LOCK_PATH);
 client.login(process.env.DISCORD_TOKEN);
