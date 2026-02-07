@@ -9,11 +9,26 @@
     ↓
 [自宅マシン] Discord Bot が受信
     ↓
-[自宅マシン] Claude Code CLI 実行
+[自宅マシン] Claude Agent SDK でコード生成・編集
     ↓
 実行結果をDiscordに返信
     ↓
 確認ボタン → コミット & プッシュ → 自動デプロイ
+```
+
+### ファイル構成
+
+```
+discord-claude-dev/
+├── launcher.js          # プロセス管理（ファイル監視・自動再起動・クラッシュ復旧）
+├── index.js             # Discord Bot 本体（コマンド処理・ボタン操作）
+├── claude-runner.js     # Claude Agent SDK 呼び出し・セッション管理
+├── git-manager.js       # Git操作ユーティリティ
+├── project-manager.js   # プロジェクト⇔チャンネルのマッピング管理
+├── projects.json        # 登録済みプロジェクトデータ（自動生成）
+├── package.json
+├── .env                 # 環境変数（秘密情報）
+└── CLAUDE.md            # Claude Code 用のプロジェクト説明
 ```
 
 ## セットアップ
@@ -21,8 +36,7 @@
 ### 1. 前提条件
 
 - Node.js 18+
-- Claude Code CLI がインストール済み（`npm install -g @anthropic-ai/claude-code`）
-- Claude Code が認証済み（`claude` コマンドが動く状態）
+- Claude Code が認証済み（`claude login` 済み）、または `ANTHROPIC_API_KEY` を設定
 - Git が設定済み
 
 ### 2. Discord Bot の作成
@@ -59,8 +73,8 @@ cp .env.example .env
 ```env
 DISCORD_TOKEN=your_bot_token_here
 ALLOWED_USER_IDS=あなたのDiscordユーザーID
-CLAUDE_CLI_PATH=claude
-DEFAULT_PROJECT_DIR=/path/to/your/project
+# claude login 済みであれば不要。未ログインの場合は ANTHROPIC_API_KEY を設定
+# ANTHROPIC_API_KEY=sk-ant-...
 ```
 
 **ユーザーIDの取得方法:**
@@ -72,12 +86,25 @@ Discord設定 → 詳細設定 → 開発者モード ON → 自分のアイコ�
 npm start
 ```
 
+`npm start` は `launcher.js` 経由で Bot を起動します。`launcher.js` は以下を提供します:
+
+- **ファイル監視** — `.js` ファイルの変更を検知して自動再起動
+- **構文チェック** — 再起動前に `node --check` で構文エラーを検出（壊れたコードでの再起動を防止）
+- **クラッシュ復旧** — 異常終了時に自動リスタート（60秒間に5回以上クラッシュした場合は停止）
+- **グレースフルシャットダウン** — 実行中のタスクを安全に終了してから再起動
+
+直接起動する場合（ランチャーなし）:
+
+```bash
+npm run start:direct
+```
+
 バックグラウンドで常時起動する場合:
 
 ```bash
 # pm2 を使う場合
 npm install -g pm2
-pm2 start src/index.js --name claude-dev
+pm2 start launcher.js --name claude-dev
 pm2 save
 pm2 startup  # OS起動時に自動起動
 
@@ -98,7 +125,7 @@ After=network.target
 Type=simple
 User=your_username
 WorkingDirectory=/path/to/discord-claude-dev
-ExecStart=/usr/bin/node src/index.js
+ExecStart=/usr/bin/node launcher.js
 Restart=on-failure
 RestartSec=10
 EnvironmentFile=/path/to/discord-claude-dev/.env
@@ -133,9 +160,11 @@ Discordの任意のチャンネルで:
 ログインページをshadcn/uiで作って。メールとパスワードのフォームで。
 ```
 
-→ Claude Code が実行される
+→ Claude Agent SDK が実行される
 → 結果がDiscordに返される
 → コミットするかの確認ボタンが表示される
+
+会話はチャンネルごとにセッションが維持されるため、前の指示を踏まえた追加の指示が可能です（30分無操作でセッション自動クリア）。
 
 ### コマンド一覧
 
@@ -151,6 +180,8 @@ Discordの任意のチャンネルで:
 | `!commit <メッセージ>` | 手動コミット |
 | `!discard` | 未コミットの変更を破棄 |
 | `!abort` | 実行中タスクを中断 |
+| `!reset` | セッションをリセット（会話履歴クリア） |
+| `!session` | 現在のセッション情報を表示 |
 
 ## 運用のコツ
 
@@ -202,6 +233,6 @@ src/lib/       - ユーティリティ
 - [ ] スレッド対応（タスクごとにスレッドを作成）
 - [ ] スクリーンショット添付（Playwright でプレビューを撮影）
 - [ ] Vercel デプロイURL の自動通知
-- [ ] 会話の継続（Claude Code のセッション管理）
-- [ ] コミットメッセージの自動生成（Claude APIで）
+- [x] 会話の継続（セッション管理 — 実装済み、30分で自動クリア）
+- [x] コミットメッセージの自動生成（差分情報から自動生成 — 実装済み）
 - [ ] ブランチ自動作成（タスクごと）
