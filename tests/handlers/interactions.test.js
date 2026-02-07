@@ -1,0 +1,98 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+vi.mock("discord.js", () => ({
+  codeBlock: vi.fn((text) => `\`\`\`\n${text}\n\`\`\``),
+}));
+
+vi.mock("../../git-manager.js", () => ({
+  getDiffStat: vi.fn(),
+  commitAndPush: vi.fn(),
+  discardChanges: vi.fn(),
+}));
+
+vi.mock("../../project-manager.js", () => ({
+  default: {
+    get: vi.fn(),
+  },
+}));
+
+vi.mock("../../utils/permissions.js", () => ({
+  isAllowed: vi.fn(),
+}));
+
+import { handleInteraction } from "../../handlers/interactions.js";
+import * as git from "../../git-manager.js";
+import projectManager from "../../project-manager.js";
+import { isAllowed } from "../../utils/permissions.js";
+
+function createMockInteraction(customId, userId = "111", channelId = "ch1") {
+  return {
+    isButton: () => true,
+    customId,
+    user: { id: userId },
+    channel: { id: channelId },
+    reply: vi.fn().mockResolvedValue({}),
+    update: vi.fn().mockResolvedValue({}),
+  };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  isAllowed.mockReturnValue(true);
+  projectManager.get.mockReturnValue({ name: "app", path: "/app" });
+});
+
+describe("handleInteraction", () => {
+  it("ignores non-button interactions", async () => {
+    const interaction = { isButton: () => false };
+    await handleInteraction(interaction);
+    // No error thrown
+  });
+
+  it("rejects unauthorized users with ephemeral reply", async () => {
+    isAllowed.mockReturnValue(false);
+    const interaction = createMockInteraction("commit_approve");
+    await handleInteraction(interaction);
+    expect(interaction.reply).toHaveBeenCalledWith(
+      expect.objectContaining({ ephemeral: true })
+    );
+  });
+
+  it("commit_approve: commits and updates message", async () => {
+    git.getDiffStat.mockReturnValue("1 file changed");
+    git.commitAndPush.mockReturnValue({ success: true, pushed: true, message: "done" });
+    const interaction = createMockInteraction("commit_approve");
+    await handleInteraction(interaction);
+    expect(git.commitAndPush).toHaveBeenCalled();
+    expect(interaction.update).toHaveBeenCalledWith(
+      expect.objectContaining({ embeds: [], components: [] })
+    );
+  });
+
+  it("commit_approve: shows warning on push failure", async () => {
+    git.getDiffStat.mockReturnValue("1 file changed");
+    git.commitAndPush.mockReturnValue({ success: true, pushed: false, message: "push failed" });
+    const interaction = createMockInteraction("commit_approve");
+    await handleInteraction(interaction);
+    const updateCall = interaction.update.mock.calls[0][0];
+    expect(updateCall.content).toContain("⚠️");
+  });
+
+  it("commit_reject: discards and updates message", async () => {
+    git.discardChanges.mockReturnValue("discarded");
+    const interaction = createMockInteraction("commit_reject");
+    await handleInteraction(interaction);
+    expect(git.discardChanges).toHaveBeenCalledWith("/app");
+    expect(interaction.update).toHaveBeenCalledWith(
+      expect.objectContaining({ content: expect.stringContaining("破棄") })
+    );
+  });
+
+  it("commit_hold: updates with hold message", async () => {
+    const interaction = createMockInteraction("commit_hold");
+    await handleInteraction(interaction);
+    expect(interaction.update).toHaveBeenCalledWith(
+      expect.objectContaining({ content: expect.stringContaining("保留") })
+    );
+  });
+});
