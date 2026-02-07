@@ -1,0 +1,215 @@
+import { EmbedBuilder, codeBlock } from "discord.js";
+import * as git from "../git-manager.js";
+import projectManager from "../project-manager.js";
+import { abortProcess, resetSession, getSessionInfo } from "../claude-runner.js";
+import { sendLong } from "../utils/discord.js";
+import { COLORS } from "../config.js";
+
+async function handleHelp(message) {
+  const embed = new EmbedBuilder()
+    .setTitle("🤖 Discord Claude Dev — コマンド一覧")
+    .setDescription("Discordからコードを書かせるBotです")
+    .addFields(
+      {
+        name: "📁 プロジェクト管理",
+        value: [
+          "`!register <名前> <パス>` — チャンネルにプロジェクトを登録",
+          "`!unregister` — チャンネルの登録を解除",
+          "`!projects` — 登録済みプロジェクト一覧",
+        ].join("\n"),
+      },
+      {
+        name: "💻 開発",
+        value: [
+          "**メッセージを送るだけ** — Claude Code が実行",
+          "`!abort` — 実行中のタスクを中断",
+        ].join("\n"),
+      },
+      {
+        name: "📝 Git操作",
+        value: [
+          "`!status` — git status",
+          "`!diff` — 変更差分を表示",
+          "`!log` — 直近のコミット一覧",
+          "`!commit <メッセージ>` — 手動コミット",
+          "`!discard` — 未コミットの変更を破棄",
+        ].join("\n"),
+      },
+      {
+        name: "🔄 セッション管理",
+        value: [
+          "`!reset` — セッションをリセット（会話履歴クリア）",
+          "`!session` — 現在のセッション情報を表示",
+        ].join("\n"),
+      }
+    )
+    .setColor(COLORS.PRIMARY);
+
+  await message.reply({ embeds: [embed] });
+}
+
+async function handleRegister(message) {
+  const args = message.content.replace("!register", "").trim().split(/\s+/);
+  if (args.length < 2) {
+    await message.reply("使い方: `!register <プロジェクト名> <パス>`");
+    return;
+  }
+  const [name, projectPath] = args;
+  try {
+    const project = projectManager.register(
+      message.channel.id,
+      name,
+      projectPath
+    );
+    await message.reply(
+      `✅ プロジェクト **${project.name}** を登録しました\nパス: \`${project.path}\``
+    );
+  } catch (e) {
+    await message.reply(`❌ 登録失敗: ${e.message}`);
+  }
+}
+
+async function handleUnregister(message) {
+  projectManager.unregister(message.channel.id);
+  await message.reply("✅ このチャンネルのプロジェクト登録を解除しました");
+}
+
+async function handleProjects(message) {
+  const projects = projectManager.list();
+  if (projects.length === 0) {
+    await message.reply("登録されたプロジェクトはありません");
+    return;
+  }
+  const list = projects
+    .map((p) => `• **${p.name}** — \`${p.path}\` (<#${p.channelId}>)`)
+    .join("\n");
+  await message.reply(`📁 **登録済みプロジェクト**\n${list}`);
+}
+
+async function handleStatus(message) {
+  const project = projectManager.get(message.channel.id);
+  if (!project) {
+    await message.reply("このチャンネルにプロジェクトが登録されていません。`!register` で登録してください");
+    return;
+  }
+  try {
+    const branch = git.getCurrentBranch(project.path);
+    const files = git.getStatus(project.path);
+    const statusText =
+      files.length === 0
+        ? "クリーン（変更なし）"
+        : files.map((f) => `${f.status} ${f.file}`).join("\n");
+    await message.reply(
+      `📊 **${project.name}** (${branch})\n${codeBlock(statusText)}`
+    );
+  } catch (e) {
+    await message.reply(`❌ エラー: ${e.message}`);
+  }
+}
+
+async function handleLog(message) {
+  const project = projectManager.get(message.channel.id);
+  if (!project) {
+    await message.reply("プロジェクトが登録されていません");
+    return;
+  }
+  try {
+    const logs = git.getRecentLogs(project.path);
+    await message.reply(`📜 **直近のコミット**\n${codeBlock(logs)}`);
+  } catch (e) {
+    await message.reply(`❌ エラー: ${e.message}`);
+  }
+}
+
+async function handleDiff(message) {
+  const project = projectManager.get(message.channel.id);
+  if (!project) {
+    await message.reply("プロジェクトが登録されていません");
+    return;
+  }
+  try {
+    const diff = git.getDiff(project.path);
+    await sendLong(message.channel, diff);
+  } catch (e) {
+    await message.reply(`❌ エラー: ${e.message}`);
+  }
+}
+
+async function handleManualCommit(message) {
+  const project = projectManager.get(message.channel.id);
+  if (!project) {
+    await message.reply("プロジェクトが登録されていません");
+    return;
+  }
+  const commitMessage =
+    message.content.replace("!commit", "").trim() || "Manual commit";
+  try {
+    const result = git.commitAndPush(project.path, commitMessage);
+    await message.reply(result.success ? `✅ ${result.message}` : `⚠️ ${result.message}`);
+  } catch (e) {
+    await message.reply(`❌ エラー: ${e.message}`);
+  }
+}
+
+async function handleDiscard(message) {
+  const project = projectManager.get(message.channel.id);
+  if (!project) {
+    await message.reply("プロジェクトが登録されていません");
+    return;
+  }
+  try {
+    git.discardChanges(project.path);
+    await message.reply("🗑️ 未コミットの変更をすべて破棄しました");
+  } catch (e) {
+    await message.reply(`❌ エラー: ${e.message}`);
+  }
+}
+
+async function handleAbort(message) {
+  const aborted = abortProcess(message.channel.id);
+  if (aborted) {
+    await message.reply("⏹️ 中断をリクエストしました");
+  } else {
+    await message.reply("実行中のタスクはありません");
+  }
+}
+
+async function handleReset(message) {
+  resetSession(message.channel.id);
+  await message.reply("🔄 セッションをリセットしました。次のメッセージから新しい会話が始まります");
+}
+
+async function handleSession(message) {
+  const info = getSessionInfo(message.channel.id);
+  if (!info) {
+    await message.reply("このチャンネルにアクティブなセッションはありません");
+    return;
+  }
+
+  const embed = new EmbedBuilder()
+    .setTitle("🔄 セッション情報")
+    .addFields(
+      { name: "Session ID", value: info.sessionId || "(未開始)", inline: true },
+      { name: "ステータス", value: info.running ? "実行中" : "待機中", inline: true },
+      { name: "アイドル時間", value: `${info.idleMinutes} 分`, inline: true },
+      { name: "最終アクティビティ", value: info.lastActivity, inline: false },
+    )
+    .setColor(COLORS.PRIMARY);
+
+  await message.reply({ embeds: [embed] });
+}
+
+export const COMMANDS = {
+  "!help": handleHelp,
+  "!register": handleRegister,
+  "!unregister": handleUnregister,
+  "!projects": handleProjects,
+  "!status": handleStatus,
+  "!log": handleLog,
+  "!diff": handleDiff,
+  "!commit": handleManualCommit,
+  "!discard": handleDiscard,
+  "!abort": handleAbort,
+  "!reset": handleReset,
+  "!session": handleSession,
+};
