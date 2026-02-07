@@ -3,6 +3,7 @@ import * as git from "../git-manager.js";
 import projectManager from "../project-manager.js";
 import { abortProcess, resetSession, getSessionInfo } from "../claude-runner.js";
 import { sendLong } from "../utils/discord.js";
+import { getProjectChannelId, getContextId } from "../utils/context.js";
 import { COLORS } from "../config.js";
 
 async function handleHelp(message) {
@@ -57,7 +58,7 @@ async function handleRegister(message) {
   const [name, projectPath] = args;
   try {
     const project = projectManager.register(
-      message.channel.id,
+      getProjectChannelId(message),
       name,
       projectPath
     );
@@ -70,7 +71,7 @@ async function handleRegister(message) {
 }
 
 async function handleUnregister(message) {
-  projectManager.unregister(message.channel.id);
+  projectManager.unregister(getProjectChannelId(message));
   await message.reply("✅ このチャンネルのプロジェクト登録を解除しました");
 }
 
@@ -87,7 +88,7 @@ async function handleProjects(message) {
 }
 
 async function handleStatus(message) {
-  const project = projectManager.get(message.channel.id);
+  const project = projectManager.get(getProjectChannelId(message));
   if (!project) {
     await message.reply("このチャンネルにプロジェクトが登録されていません。`!register` で登録してください");
     return;
@@ -108,7 +109,7 @@ async function handleStatus(message) {
 }
 
 async function handleLog(message) {
-  const project = projectManager.get(message.channel.id);
+  const project = projectManager.get(getProjectChannelId(message));
   if (!project) {
     await message.reply("プロジェクトが登録されていません");
     return;
@@ -122,7 +123,7 @@ async function handleLog(message) {
 }
 
 async function handleDiff(message) {
-  const project = projectManager.get(message.channel.id);
+  const project = projectManager.get(getProjectChannelId(message));
   if (!project) {
     await message.reply("プロジェクトが登録されていません");
     return;
@@ -136,7 +137,7 @@ async function handleDiff(message) {
 }
 
 async function handleManualCommit(message) {
-  const project = projectManager.get(message.channel.id);
+  const project = projectManager.get(getProjectChannelId(message));
   if (!project) {
     await message.reply("プロジェクトが登録されていません");
     return;
@@ -152,7 +153,7 @@ async function handleManualCommit(message) {
 }
 
 async function handleDiscard(message) {
-  const project = projectManager.get(message.channel.id);
+  const project = projectManager.get(getProjectChannelId(message));
   if (!project) {
     await message.reply("プロジェクトが登録されていません");
     return;
@@ -166,7 +167,7 @@ async function handleDiscard(message) {
 }
 
 async function handleAbort(message) {
-  const aborted = abortProcess(message.channel.id);
+  const aborted = abortProcess(getContextId(message));
   if (aborted) {
     await message.reply("⏹️ 中断をリクエストしました");
   } else {
@@ -175,12 +176,12 @@ async function handleAbort(message) {
 }
 
 async function handleReset(message) {
-  resetSession(message.channel.id);
+  resetSession(getContextId(message));
   await message.reply("🔄 セッションをリセットしました。次のメッセージから新しい会話が始まります");
 }
 
 async function handleSession(message) {
-  const info = getSessionInfo(message.channel.id);
+  const info = getSessionInfo(getContextId(message));
   if (!info) {
     await message.reply("このチャンネルにアクティブなセッションはありません");
     return;

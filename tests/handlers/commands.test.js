@@ -43,16 +43,21 @@ vi.mock("../../utils/discord.js", () => ({
   sendLong: vi.fn(),
 }));
 
+vi.mock("../../utils/context.js", () => ({
+  getProjectChannelId: vi.fn((msg) => msg.channel.isThread() ? msg.channel.parentId : msg.channel.id),
+  getContextId: vi.fn((msg) => msg.channel.id),
+}));
+
 import { COMMANDS } from "../../handlers/commands.js";
 import * as git from "../../git-manager.js";
 import projectManager from "../../project-manager.js";
 import { abortProcess, resetSession, getSessionInfo } from "../../claude-runner.js";
 
-function createMockMessage(content = "", channelId = "test-channel") {
+function createMockMessage(content = "", channelId = "test-channel", { isThread = false, parentId = null } = {}) {
   return {
     content,
     author: { bot: false, id: "111", tag: "user#0001" },
-    channel: { id: channelId, send: vi.fn() },
+    channel: { id: channelId, isThread: () => isThread, parentId, send: vi.fn() },
     reply: vi.fn().mockResolvedValue({}),
     react: vi.fn().mockResolvedValue({}),
     reactions: { removeAll: vi.fn().mockResolvedValue({}) },

@@ -26,18 +26,23 @@ vi.mock("../../handlers/claude-request.js", () => ({
   clearLastPrompt: vi.fn(),
 }));
 
+vi.mock("../../utils/context.js", () => ({
+  getProjectChannelId: vi.fn((i) => i.channel.isThread() ? i.channel.parentId : i.channel.id),
+  getContextId: vi.fn((i) => i.channel.id),
+}));
+
 import { handleInteraction } from "../../handlers/interactions.js";
 import * as git from "../../git-manager.js";
 import projectManager from "../../project-manager.js";
 import { isAllowed } from "../../utils/permissions.js";
 import { getLastPrompt, clearLastPrompt } from "../../handlers/claude-request.js";
 
-function createMockInteraction(customId, userId = "111", channelId = "ch1") {
+function createMockInteraction(customId, userId = "111", channelId = "ch1", { isThread = false, parentId = null } = {}) {
   return {
     isButton: () => true,
     customId,
     user: { id: userId },
-    channel: { id: channelId },
+    channel: { id: channelId, isThread: () => isThread, parentId },
     reply: vi.fn().mockResolvedValue({}),
     update: vi.fn().mockResolvedValue({}),
   };

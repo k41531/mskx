@@ -3,33 +3,51 @@ import { runClaude, isRunning } from "../claude-runner.js";
 import * as git from "../git-manager.js";
 import projectManager from "../project-manager.js";
 import { sendLong, sendConfirmation } from "../utils/discord.js";
-import { CLAUDE, DISCORD } from "../config.js";
+import { getProjectChannelId, getContextId, buildThreadName } from "../utils/context.js";
+import { CLAUDE, DISCORD, THREAD } from "../config.js";
 import createLogger from "../utils/logger.js";
 
 const log = createLogger("claude-request");
 
-// チャンネルごとに最後のプロンプトを保持（コミットメッセージ生成用）
+// コンテキストごとに最後のプロンプトを保持（コミットメッセージ生成用）
 const lastPrompts = new Map();
 
 /**
- * チャンネルの最後のプロンプトを取得
- * @param {string} channelId
+ * コンテキストの最後のプロンプトを取得
+ * @param {string} contextId
  * @returns {string|null}
  */
-export function getLastPrompt(channelId) {
-  return lastPrompts.get(channelId) || null;
+export function getLastPrompt(contextId) {
+  return lastPrompts.get(contextId) || null;
 }
 
 /**
- * チャンネルの最後のプロンプトをクリア
- * @param {string} channelId
+ * コンテキストの最後のプロンプトをクリア
+ * @param {string} contextId
  */
-export function clearLastPrompt(channelId) {
-  lastPrompts.delete(channelId);
+export function clearLastPrompt(contextId) {
+  lastPrompts.delete(contextId);
+}
+
+/**
+ * スレッドを解決する（チャンネルなら新規作成、スレッドならそのまま返す）
+ *
+ * @param {import('discord.js').Message} message
+ * @returns {Promise<import('discord.js').ThreadChannel>}
+ */
+async function resolveThread(message) {
+  if (message.channel.isThread()) {
+    return message.channel;
+  }
+  return message.startThread({
+    name: buildThreadName(message.content),
+    autoArchiveDuration: THREAD.AUTO_ARCHIVE_DURATION,
+  });
 }
 
 export async function handleClaudeRequest(message) {
-  const project = projectManager.get(message.channel.id);
+  const projectChannelId = getProjectChannelId(message);
+  const project = projectManager.get(projectChannelId);
   if (!project) {
     await message.reply(
       "このチャンネルにプロジェクトが登録されていません。\n`!register <名前> <パス>` で登録してください"
@@ -37,9 +55,21 @@ export async function handleClaudeRequest(message) {
     return;
   }
 
+  // スレッドを解決（チャンネルなら自動作成、スレッドならそのまま）
+  let thread;
+  try {
+    thread = await resolveThread(message);
+  } catch (e) {
+    log.error("failed to create thread", { error: e.message });
+    await message.reply("❌ スレッドの作成に失敗しました");
+    return;
+  }
+
+  const contextId = thread.id;
+
   // 同時実行を防止
-  if (isRunning(message.channel.id)) {
-    await message.reply("⏳ 前のタスクがまだ実行中です。`!abort` で中断できます");
+  if (isRunning(contextId)) {
+    await thread.send("⏳ 前のタスクがまだ実行中です。`!abort` で中断できます");
     return;
   }
 
@@ -47,14 +77,14 @@ export async function handleClaudeRequest(message) {
   await message.react("⏳");
 
   // プロンプトを保持（コミットメッセージ生成用）
-  lastPrompts.set(message.channel.id, message.content);
+  lastPrompts.set(contextId, message.content);
 
   try {
-    log.info("execution started", { project: project.name, path: project.path });
+    log.info("execution started", { project: project.name, path: project.path, contextId });
     const result = await runClaude(message.content, project.path, {
       timeout: CLAUDE.TIMEOUT_MS,
-      channelId: message.channel.id,
-      channel: message.channel,
+      contextId,
+      channel: thread,
     });
 
     log.info("execution completed", { success: result.success, outputLength: result.output?.length || 0, costUsd: result.costUsd || 0, numTurns: result.numTurns || 0 });
@@ -65,13 +95,13 @@ export async function handleClaudeRequest(message) {
     await message.react(result.success ? "✅" : "❌");
 
     if (!result.success && result.error) {
-      await message.reply(`❌ **エラー**\n${codeBlock(result.error.substring(0, DISCORD.MAX_ERROR_DISPLAY))}`);
+      await thread.send(`❌ **エラー**\n${codeBlock(result.error.substring(0, DISCORD.MAX_ERROR_DISPLAY))}`);
       return;
     }
 
     // 出力を送信
     if (result.output) {
-      await sendLong(message.channel, result.output);
+      await sendLong(thread, result.output);
     }
 
     // 変更があればコミット確認（gitリポジトリの場合のみ）
@@ -81,14 +111,14 @@ export async function handleClaudeRequest(message) {
         const diffStat = git.getDiffStat(project.path);
         const summary =
           result.output.substring(0, DISCORD.MAX_SUMMARY_DISPLAY) || "Claude Code による変更";
-        await sendConfirmation(message.channel, summary, diffStat);
+        await sendConfirmation(thread, summary, diffStat);
       } else {
-        await message.channel.send("ℹ️ ファイルの変更はありませんでした");
+        await thread.send("ℹ️ ファイルの変更はありませんでした");
       }
     }
   } catch (e) {
     await message.reactions.removeAll().catch(() => {});
     await message.react("💥");
-    await message.reply(`💥 予期しないエラー: ${e.message}`);
+    await thread.send(`💥 予期しないエラー: ${e.message}`);
   }
 }

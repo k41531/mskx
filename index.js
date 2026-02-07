@@ -6,6 +6,7 @@ import { handleClaudeRequest } from "./handlers/claude-request.js";
 import { isAllowed, getAllowedUsers } from "./utils/permissions.js";
 import { abortAllSessions, abortProcess, getActiveSessions, restoredSessionCount } from "./claude-runner.js";
 import { hasPendingQuestion, handleReply, cancelAllPendingQuestions } from "./question-bridge.js";
+import { getContextId } from "./utils/context.js";
 import projectManager from "./project-manager.js";
 import { SHUTDOWN, NOTIFY } from "./config.js";
 import { acquireLock, releaseLock } from "./utils/pid-lock.js";
@@ -44,15 +45,16 @@ client.on("messageCreate", async (message) => {
   const content = message.content.trim();
 
   // 未回答の質問がある場合 → 回答として処理（!abort は例外として中断を許可）
-  if (hasPendingQuestion(message.channel.id)) {
+  const contextId = getContextId(message);
+  if (hasPendingQuestion(contextId)) {
     if (content === "!abort") {
-      log.info("abort during question", { channelId: message.channel.id });
-      abortProcess(message.channel.id);
+      log.info("abort during question", { contextId });
+      abortProcess(contextId);
       await message.reply("⏹️ 中断をリクエストしました");
       return;
     }
-    log.info("question reply", { channelId: message.channel.id, content: content.substring(0, 80) });
-    handleReply(message.channel.id, content);
+    log.info("question reply", { contextId, content: content.substring(0, 80) });
+    handleReply(contextId, content);
     await message.react("✅").catch(() => {});
     return;
   }

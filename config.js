@@ -42,6 +42,12 @@ export const NOTIFY = {
   CHANNEL_ID: process.env.NOTIFY_CHANNEL_ID || "",
 };
 
+// スレッド設定
+export const THREAD = {
+  AUTO_ARCHIVE_DURATION: 1440, // 24時間（分）
+  NAME_MAX_LENGTH: 100,
+};
+
 // グレースフルシャットダウン
 export const SHUTDOWN = {
   WAIT_TIMEOUT_MS: 5000,

@@ -7,12 +7,13 @@ import createLogger from "./utils/logger.js";
 
 const log = createLogger("claude");
 
-// セッション管理: channelId → { sessionId, lastActivity, running, abortController }
+// セッション管理: contextId → { sessionId, lastActivity, running, abortController }
+// contextId = スレッド内ならスレッドID、チャンネル直下ならチャンネルID
 // 起動時にディスクから復元し、ランタイム専用フィールドを付与
 const persisted = loadSessions(SESSION.TIMEOUT_MS);
 const sessions = new Map();
-for (const [channelId, data] of persisted) {
-  sessions.set(channelId, {
+for (const [contextId, data] of persisted) {
+  sessions.set(contextId, {
     sessionId: data.sessionId,
     lastActivity: data.lastActivity,
     running: false,
@@ -47,10 +48,10 @@ const ALLOWED_TOOLS = [
 setInterval(() => {
   const now = Date.now();
   let changed = false;
-  for (const [channelId, session] of sessions) {
+  for (const [contextId, session] of sessions) {
     if (!session.running && now - session.lastActivity > SESSION.TIMEOUT_MS) {
-      sessions.delete(channelId);
-      log.info("auto-cleared idle session", { channelId });
+      sessions.delete(contextId);
+      log.info("auto-cleared idle session", { contextId });
       changed = true;
     }
   }
@@ -65,18 +66,18 @@ setInterval(() => {
  * @param {string} prompt - 指示内容
  * @param {string} cwd - プロジェクトディレクトリ
  * @param {object} options
- * @param {string} options.channelId - Discordチャンネル ID
- * @param {import('discord.js').TextChannel} [options.channel] - Discordチャンネル（質問機能用）
+ * @param {string} options.contextId - セッション管理用ID（スレッドID or チャンネルID）
+ * @param {import('discord.js').TextBasedChannel} [options.channel] - 応答先チャンネル/スレッド（質問機能用）
  * @param {number} options.timeout - タイムアウト（ms、デフォルト10分）
  * @returns {Promise<{success: boolean, output: string, error?: string, costUsd?: number, numTurns?: number}>}
  */
 export async function runClaude(prompt, cwd, options = {}) {
-  const { channelId, channel, timeout = CLAUDE.TIMEOUT_MS, _retried = false } = options;
+  const { contextId, channel, timeout = CLAUDE.TIMEOUT_MS, _retried = false } = options;
 
   log.info("execution started", { cwd, prompt: prompt.substring(0, 80) });
 
   // セッション取得 or 新規作成
-  let session = sessions.get(channelId);
+  let session = sessions.get(contextId);
   if (!session) {
     session = {
       sessionId: null,
@@ -84,7 +85,7 @@ export async function runClaude(prompt, cwd, options = {}) {
       running: false,
       abortController: null,
     };
-    sessions.set(channelId, session);
+    sessions.set(contextId, session);
   }
 
   // 同時実行防止
@@ -205,7 +206,7 @@ export async function runClaude(prompt, cwd, options = {}) {
     // セッションが見つからない場合（期限切れなど）→ リセットして1回リトライ
     const msg = (e.message || "").toLowerCase();
     if (!_retried && (msg.includes("no conversation found") || msg.includes("session not found"))) {
-      log.warn("stale session, resetting and retrying", { channelId });
+      log.warn("stale session, resetting and retrying", { contextId });
       session.sessionId = null;
       saveSessions(sessions);
       session.running = false;
@@ -222,17 +223,17 @@ export async function runClaude(prompt, cwd, options = {}) {
     session.lastActivity = Date.now();
     session.abortController = null;
     // 未回答の質問があればキャンセル
-    if (channelId) {
-      cancelPendingQuestion(channelId);
+    if (contextId) {
+      cancelPendingQuestion(contextId);
     }
   }
 }
 
 /**
- * チャンネルで実行中のタスクを中断
+ * 実行中のタスクを中断
  */
-export function abortProcess(channelId) {
-  const session = sessions.get(channelId);
+export function abortProcess(contextId) {
+  const session = sessions.get(contextId);
   if (session?.running && session.abortController) {
     session.abortController.abort();
     return true;
@@ -241,22 +242,22 @@ export function abortProcess(channelId) {
 }
 
 /**
- * チャンネルのセッションをリセット
+ * セッションをリセット
  */
-export function resetSession(channelId) {
-  const session = sessions.get(channelId);
+export function resetSession(contextId) {
+  const session = sessions.get(contextId);
   if (session?.running) {
     session.abortController?.abort();
   }
-  sessions.delete(channelId);
+  sessions.delete(contextId);
   saveSessions(sessions);
 }
 
 /**
- * チャンネルのセッション情報を取得
+ * セッション情報を取得
  */
-export function getSessionInfo(channelId) {
-  const session = sessions.get(channelId);
+export function getSessionInfo(contextId) {
+  const session = sessions.get(contextId);
   if (!session) return null;
   return {
     sessionId: session.sessionId,
@@ -267,10 +268,10 @@ export function getSessionInfo(channelId) {
 }
 
 /**
- * チャンネルで実行中かどうか
+ * 実行中かどうか
  */
-export function isRunning(channelId) {
-  const session = sessions.get(channelId);
+export function isRunning(contextId) {
+  const session = sessions.get(contextId);
   return session?.running || false;
 }
 
@@ -278,9 +279,9 @@ export function isRunning(channelId) {
  * 全セッションの実行中タスクを中断（グレースフルシャットダウン用）
  */
 export function abortAllSessions() {
-  for (const [channelId, session] of sessions) {
+  for (const [contextId, session] of sessions) {
     if (session.running && session.abortController) {
-      log.info("aborting session for shutdown", { channelId });
+      log.info("aborting session for shutdown", { contextId });
       session.abortController.abort();
     }
   }

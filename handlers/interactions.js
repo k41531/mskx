@@ -2,6 +2,7 @@ import { codeBlock } from "discord.js";
 import * as git from "../git-manager.js";
 import projectManager from "../project-manager.js";
 import { isAllowed } from "../utils/permissions.js";
+import { getProjectChannelId, getContextId } from "../utils/context.js";
 import { DISCORD } from "../config.js";
 import { getLastPrompt, clearLastPrompt } from "./claude-request.js";
 
@@ -15,7 +16,7 @@ export async function handleInteraction(interaction) {
     return;
   }
 
-  const project = projectManager.get(interaction.channel.id);
+  const project = projectManager.get(getProjectChannelId(interaction));
   if (!project) {
     await interaction.reply({
       content: "プロジェクトが見つかりません",
@@ -28,11 +29,11 @@ export async function handleInteraction(interaction) {
     case "commit_approve": {
       try {
         const diffStat = git.getDiffStat(project.path);
-        const prompt = getLastPrompt(interaction.channel.id);
+        const prompt = getLastPrompt(getContextId(interaction));
         const commitMsg = prompt
           ? git.generateCommitMessage(prompt, diffStat)
           : `feat: update via Discord Claude Dev\n\n${diffStat.substring(0, DISCORD.MAX_COMMIT_DIFF_DISPLAY)}`;
-        clearLastPrompt(interaction.channel.id);
+        clearLastPrompt(getContextId(interaction));
         const result = git.commitAndPush(project.path, commitMsg);
         const icon = result.success ? (result.pushed === false ? "⚠️" : "✅") : "⚠️";
         await interaction.update({
