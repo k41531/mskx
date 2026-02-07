@@ -7,11 +7,16 @@
   "scripts": {
     "start": "node launcher.js",
     "start:direct": "node index.js",
-    "dev": "node --watch index.js"
+    "dev": "node --watch index.js",
+    "test": "vitest run",
+    "test:watch": "vitest"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.2.34",
     "discord.js": "^14.16.3",
     "dotenv": "^16.4.7"
+  },
+  "devDependencies": {
+    "vitest": "^4.0.18"
   }
 }
