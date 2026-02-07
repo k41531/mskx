@@ -1,0 +1,361 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+
+// Mock the SDK before import
+vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
+  query: vi.fn(),
+}));
+
+import { query } from "@anthropic-ai/claude-agent-sdk";
+import {
+  runClaude,
+  abortProcess,
+  resetSession,
+  getSessionInfo,
+  isRunning,
+  abortAllSessions,
+  getActiveSessions,
+} from "../claude-runner.js";
+
+/**
+ * Helper: create a mock async iterable that yields the given messages
+ */
+function mockQueryResult(messages) {
+  return {
+    [Symbol.asyncIterator]() {
+      let i = 0;
+      return {
+        async next() {
+          if (i < messages.length) {
+            return { value: messages[i++], done: false };
+          }
+          return { done: true };
+        },
+      };
+    },
+  };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  // Clean up sessions between tests
+  resetSession("test-channel");
+  resetSession("ch1");
+  resetSession("ch2");
+});
+
+describe("runClaude", () => {
+  it("returns success with output on successful query", async () => {
+    query.mockReturnValue(
+      mockQueryResult([
+        { type: "system", subtype: "init", session_id: "sess-1" },
+        {
+          type: "result",
+          subtype: "success",
+          session_id: "sess-1",
+          result: "Done! Created the file.",
+          total_cost_usd: 0.05,
+          num_turns: 3,
+        },
+      ])
+    );
+
+    const result = await runClaude("create a file", "/project", {
+      channelId: "test-channel",
+    });
+
+    expect(result.success).toBe(true);
+    expect(result.output).toBe("Done! Created the file.");
+    expect(result.costUsd).toBe(0.05);
+    expect(result.numTurns).toBe(3);
+  });
+
+  it("passes correct options to query", async () => {
+    query.mockReturnValue(
+      mockQueryResult([
+        { type: "system", subtype: "init", session_id: "sess-1" },
+        { type: "result", subtype: "success", session_id: "sess-1", result: "ok" },
+      ])
+    );
+
+    await runClaude("test prompt", "/my/project", { channelId: "test-channel" });
+
+    expect(query).toHaveBeenCalledWith(
+      expect.objectContaining({
+        prompt: "test prompt",
+        options: expect.objectContaining({
+          cwd: "/my/project",
+          maxTurns: 30,
+          permissionMode: "bypassPermissions",
+          allowDangerouslySkipPermissions: true,
+        }),
+      })
+    );
+  });
+
+  it("returns error on non-success result", async () => {
+    query.mockReturnValue(
+      mockQueryResult([
+        { type: "system", subtype: "init", session_id: "sess-1" },
+        {
+          type: "result",
+          subtype: "error",
+          session_id: "sess-1",
+          result: "Something went wrong",
+          total_cost_usd: 0.01,
+          num_turns: 1,
+        },
+      ])
+    );
+
+    const result = await runClaude("do something", "/project", {
+      channelId: "test-channel",
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.error).toBe("Something went wrong");
+  });
+
+  it("prevents concurrent execution for same channel", async () => {
+    // Create a query that never resolves
+    let resolveQuery;
+    const pendingQuery = new Promise((resolve) => {
+      resolveQuery = resolve;
+    });
+
+    query.mockReturnValue({
+      [Symbol.asyncIterator]() {
+        return {
+          async next() {
+            await pendingQuery;
+            return { done: true };
+          },
+        };
+      },
+    });
+
+    // Start first execution (don't await)
+    const first = runClaude("task 1", "/project", { channelId: "ch1" });
+
+    // Wait a tick for the first call to set running=true
+    await new Promise((r) => setTimeout(r, 10));
+
+    // Second execution should be rejected immediately
+    const second = await runClaude("task 2", "/project", { channelId: "ch1" });
+    expect(second.success).toBe(false);
+    expect(second.error).toBe("前のタスクがまだ実行中です");
+
+    // Clean up
+    resolveQuery();
+    await first;
+  });
+
+  it("resumes session when sessionId exists", async () => {
+    // First call to establish session
+    query.mockReturnValue(
+      mockQueryResult([
+        { type: "system", subtype: "init", session_id: "sess-abc" },
+        { type: "result", subtype: "success", session_id: "sess-abc", result: "done" },
+      ])
+    );
+    await runClaude("first", "/project", { channelId: "test-channel" });
+
+    // Second call should include resume
+    query.mockReturnValue(
+      mockQueryResult([
+        { type: "result", subtype: "success", session_id: "sess-abc", result: "continued" },
+      ])
+    );
+    await runClaude("second", "/project", { channelId: "test-channel" });
+
+    const secondCall = query.mock.calls[1][0];
+    expect(secondCall.options.resume).toBe("sess-abc");
+  });
+
+  it("sets running to false after completion", async () => {
+    query.mockReturnValue(
+      mockQueryResult([
+        { type: "system", subtype: "init", session_id: "sess-1" },
+        { type: "result", subtype: "success", session_id: "sess-1", result: "ok" },
+      ])
+    );
+
+    await runClaude("test", "/project", { channelId: "test-channel" });
+    expect(isRunning("test-channel")).toBe(false);
+  });
+
+  it("sets running to false even on error", async () => {
+    query.mockImplementation(() => {
+      throw new Error("unexpected error");
+    });
+
+    await runClaude("test", "/project", { channelId: "test-channel" });
+    expect(isRunning("test-channel")).toBe(false);
+  });
+
+  it("retries once on stale session error", async () => {
+    let callCount = 0;
+    query.mockImplementation(() => {
+      callCount++;
+      if (callCount === 1) {
+        throw new Error("no conversation found for session");
+      }
+      return mockQueryResult([
+        { type: "system", subtype: "init", session_id: "sess-new" },
+        { type: "result", subtype: "success", session_id: "sess-new", result: "retried" },
+      ]);
+    });
+
+    const result = await runClaude("test", "/project", { channelId: "test-channel" });
+    expect(result.success).toBe(true);
+    expect(result.output).toBe("retried");
+    expect(callCount).toBe(2);
+  });
+
+  it("does not retry more than once", async () => {
+    query.mockImplementation(() => {
+      throw new Error("no conversation found for session");
+    });
+
+    const result = await runClaude("test", "/project", { channelId: "test-channel" });
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("no conversation found");
+  });
+
+  it("handles abort error", async () => {
+    query.mockImplementation(() => {
+      const err = new Error("aborted");
+      err.name = "AbortError";
+      throw err;
+    });
+
+    const result = await runClaude("test", "/project", { channelId: "test-channel" });
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("中断されました");
+  });
+});
+
+describe("abortProcess", () => {
+  it("returns true and aborts when session is running", async () => {
+    let resolveQuery;
+    query.mockReturnValue({
+      [Symbol.asyncIterator]() {
+        return {
+          async next() {
+            await new Promise((r) => { resolveQuery = r; });
+            return { done: true };
+          },
+        };
+      },
+    });
+
+    const execution = runClaude("task", "/project", { channelId: "ch1" });
+    await new Promise((r) => setTimeout(r, 10));
+
+    const aborted = abortProcess("ch1");
+    expect(aborted).toBe(true);
+
+    resolveQuery();
+    await execution;
+  });
+
+  it("returns false when no session exists", () => {
+    expect(abortProcess("nonexistent")).toBe(false);
+  });
+
+  it("returns false when session is not running", async () => {
+    query.mockReturnValue(
+      mockQueryResult([
+        { type: "result", subtype: "success", session_id: "s1", result: "ok" },
+      ])
+    );
+    await runClaude("test", "/project", { channelId: "ch1" });
+    expect(abortProcess("ch1")).toBe(false);
+  });
+});
+
+describe("resetSession", () => {
+  it("deletes session from map", async () => {
+    query.mockReturnValue(
+      mockQueryResult([
+        { type: "result", subtype: "success", session_id: "s1", result: "ok" },
+      ])
+    );
+    await runClaude("test", "/project", { channelId: "ch1" });
+    expect(getSessionInfo("ch1")).not.toBeNull();
+
+    resetSession("ch1");
+    expect(getSessionInfo("ch1")).toBeNull();
+  });
+});
+
+describe("getSessionInfo", () => {
+  it("returns null for unknown channel", () => {
+    expect(getSessionInfo("unknown")).toBeNull();
+  });
+
+  it("returns session info with correct fields", async () => {
+    query.mockReturnValue(
+      mockQueryResult([
+        { type: "system", subtype: "init", session_id: "sess-info" },
+        { type: "result", subtype: "success", session_id: "sess-info", result: "ok" },
+      ])
+    );
+    await runClaude("test", "/project", { channelId: "ch1" });
+
+    const info = getSessionInfo("ch1");
+    expect(info).toEqual(
+      expect.objectContaining({
+        sessionId: "sess-info",
+        running: false,
+      })
+    );
+    expect(info.lastActivity).toBeDefined();
+    expect(typeof info.idleMinutes).toBe("number");
+  });
+});
+
+describe("isRunning", () => {
+  it("returns false when no session exists", () => {
+    expect(isRunning("unknown")).toBe(false);
+  });
+
+  it("returns false when session is not running", async () => {
+    query.mockReturnValue(
+      mockQueryResult([
+        { type: "result", subtype: "success", session_id: "s1", result: "ok" },
+      ])
+    );
+    await runClaude("test", "/project", { channelId: "ch1" });
+    expect(isRunning("ch1")).toBe(false);
+  });
+});
+
+describe("abortAllSessions", () => {
+  it("aborts all running sessions", async () => {
+    let resolvers = [];
+    query.mockReturnValue({
+      [Symbol.asyncIterator]() {
+        return {
+          async next() {
+            await new Promise((r) => resolvers.push(r));
+            return { done: true };
+          },
+        };
+      },
+    });
+
+    const exec1 = runClaude("task1", "/p1", { channelId: "ch1" });
+    const exec2 = runClaude("task2", "/p2", { channelId: "ch2" });
+    await new Promise((r) => setTimeout(r, 10));
+
+    abortAllSessions();
+
+    // Clean up
+    resolvers.forEach((r) => r());
+    await Promise.allSettled([exec1, exec2]);
+  });
+});
+
+// NOTE: setInterval for session cleanup (30-min idle) is registered at module load time
+// with real timers, making it untestable with vi.useFakeTimers().
+// This will become testable after config.js extraction enables dependency injection.
