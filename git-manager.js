@@ -1,11 +1,17 @@
-import { execSync } from "child_process";
+import { execSync, execFileSync } from "child_process";
 
 /**
  * Git操作をまとめたユーティリティ
  */
 
+const EXEC_OPTIONS = { encoding: "utf-8", timeout: 30000 };
+
 function exec(cmd, cwd) {
-  return execSync(cmd, { cwd, encoding: "utf-8", timeout: 30000 }).trim();
+  return execSync(cmd, { ...EXEC_OPTIONS, cwd }).trim();
+}
+
+function execArgs(cmd, args, cwd) {
+  return execFileSync(cmd, args, { ...EXEC_OPTIONS, cwd }).trim();
 }
 
 /**
@@ -86,9 +92,8 @@ export function commitAndPush(cwd, message) {
     return { success: false, message: "コミットする変更がありません" };
   }
 
-  // コミットメッセージのサニタイズ
-  const safeMessage = message.replace(/"/g, '\\"');
-  exec(`git commit -m "${safeMessage}"`, cwd);
+  // execFileSync で引数配列渡し（シェルインジェクション防止）
+  execArgs("git", ["commit", "-m", message], cwd);
 
   try {
     const pushResult = exec("git push", cwd);
@@ -112,8 +117,10 @@ export function getCurrentBranch(cwd) {
  * 直近のコミットログを取得
  */
 export function getRecentLogs(cwd, count = 5) {
-  return exec(
-    `git log --oneline -${count} --format="%h %s (%cr)"`,
+  const safeCount = Math.max(1, Math.min(100, Math.floor(Number(count))));
+  return execArgs(
+    "git",
+    ["log", "--oneline", `-${safeCount}`, "--format=%h %s (%cr)"],
     cwd
   );
 }
