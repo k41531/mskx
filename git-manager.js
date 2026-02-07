@@ -89,7 +89,7 @@ export function commitAndPush(cwd, message) {
   // 変更があるか確認
   const status = exec("git status --porcelain", cwd);
   if (!status) {
-    return { success: false, message: "コミットする変更がありません" };
+    return { success: false, pushed: false, message: "コミットする変更がありません" };
   }
 
   // execFileSync で引数配列渡し（シェルインジェクション防止）
@@ -97,10 +97,11 @@ export function commitAndPush(cwd, message) {
 
   try {
     const pushResult = exec("git push", cwd);
-    return { success: true, message: `コミット & プッシュ完了\n${pushResult}` };
+    return { success: true, pushed: true, message: `コミット & プッシュ完了\n${pushResult}` };
   } catch (e) {
     return {
       success: true,
+      pushed: false,
       message: `コミット完了（プッシュ失敗: ${e.message}）`,
     };
   }
