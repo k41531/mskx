@@ -1,0 +1,38 @@
+/**
+ * 設定値の一元管理
+ */
+
+// Discord メッセージ制限
+export const DISCORD = {
+  MAX_MESSAGE_LENGTH: 1900,
+  MAX_EMBED_DESCRIPTION: 4000,
+  MAX_FIELD_VALUE: 1000,
+  MAX_ERROR_DISPLAY: 1500,
+  MAX_LOG_DISPLAY: 300,
+  MAX_SUMMARY_DISPLAY: 500,
+  MAX_COMMIT_DIFF_DISPLAY: 200,
+};
+
+// Embed カラー
+export const COLORS = {
+  SUCCESS: 0x00ae86,
+  PRIMARY: 0x5865f2,
+};
+
+// Claude 実行設定
+export const CLAUDE = {
+  TIMEOUT_MS: 10 * 60 * 1000, // 10分
+  MAX_TURNS: 30,
+};
+
+// セッション管理
+export const SESSION = {
+  TIMEOUT_MS: 30 * 60 * 1000, // 30分アイドルタイムアウト
+  CLEANUP_INTERVAL_MS: 5 * 60 * 1000, // 5分ごとにクリーンアップ
+};
+
+// グレースフルシャットダウン
+export const SHUTDOWN = {
+  WAIT_TIMEOUT_MS: 5000,
+  POLL_INTERVAL_MS: 200,
+};
