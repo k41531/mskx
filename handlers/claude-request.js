@@ -8,6 +8,26 @@ import createLogger from "../utils/logger.js";
 
 const log = createLogger("claude-request");
 
+// チャンネルごとに最後のプロンプトを保持（コミットメッセージ生成用）
+const lastPrompts = new Map();
+
+/**
+ * チャンネルの最後のプロンプトを取得
+ * @param {string} channelId
+ * @returns {string|null}
+ */
+export function getLastPrompt(channelId) {
+  return lastPrompts.get(channelId) || null;
+}
+
+/**
+ * チャンネルの最後のプロンプトをクリア
+ * @param {string} channelId
+ */
+export function clearLastPrompt(channelId) {
+  lastPrompts.delete(channelId);
+}
+
 export async function handleClaudeRequest(message) {
   const project = projectManager.get(message.channel.id);
   if (!project) {
@@ -25,6 +45,9 @@ export async function handleClaudeRequest(message) {
 
   // 実行中リアクション
   await message.react("⏳");
+
+  // プロンプトを保持（コミットメッセージ生成用）
+  lastPrompts.set(message.channel.id, message.content);
 
   try {
     log.info("execution started", { project: project.name, path: project.path });

@@ -127,6 +127,79 @@ export function getRecentLogs(cwd, count = 5) {
 }
 
 /**
+ * ユーザーのプロンプトとdiff情報からコミットメッセージを生成する
+ *
+ * @param {string} prompt - ユーザーが送った指示
+ * @param {string} diffStat - git diff --stat の出力
+ * @returns {string} コミットメッセージ
+ */
+export function generateCommitMessage(prompt, diffStat) {
+  // プロンプトの先頭行を取得し、余計な空白を除去
+  const firstLine = prompt.split("\n")[0].trim();
+
+  // コミットの種類を推定
+  const type = detectCommitType(firstLine);
+
+  // サブジェクト: プロンプトから簡潔に生成（72文字以内）
+  const subject = buildSubject(firstLine, 72 - type.length - 2); // "type: " の分を引く
+
+  // ボディ: diffStatを付与
+  const body = diffStat ? `\n\n${diffStat.substring(0, 500)}` : "";
+
+  return `${type}: ${subject}${body}`;
+}
+
+/**
+ * プロンプト内容からConventional Commit typeを推定
+ */
+function detectCommitType(text) {
+  const lower = text.toLowerCase();
+
+  // 修正系
+  if (/(fix|修正|バグ|bug|直し|直す|壊れ|broken|error|エラー)/.test(lower)) return "fix";
+
+  // リファクタリング系
+  if (/(refactor|リファクタ|整理|cleanup|clean up|書き換え|書き直し)/.test(lower)) return "refactor";
+
+  // テスト系
+  if (/(test|テスト|spec)/.test(lower)) return "test";
+
+  // ドキュメント系
+  if (/(readme|ドキュメント|コメント)/.test(lower)) return "docs";
+
+  // スタイル系
+  if (/(style|スタイル|css|デザイン|見た目|レイアウト)/.test(lower)) return "style";
+
+  // 削除系
+  if (/(remov|delet|削除|除去|取り除|不要)/.test(lower)) return "chore";
+
+  // パフォーマンス系
+  if (/(perf|パフォーマンス|高速|最適化|optimiz)/.test(lower)) return "perf";
+
+  // デフォルト: 機能追加
+  return "feat";
+}
+
+/**
+ * プロンプトの先頭行からコミットのサブジェクトを生成する
+ * - 長すぎる場合は切り詰める
+ * - 末尾の句読点を除去
+ */
+function buildSubject(text, maxLength) {
+  // 「〜して」「〜を追加」などの命令文をそのまま使う
+  let subject = text;
+
+  // 末尾の句読点・記号を除去
+  subject = subject.replace(/[。、.!！？?]+$/g, "");
+
+  if (subject.length > maxLength) {
+    subject = subject.substring(0, maxLength - 1) + "…";
+  }
+
+  return subject || "update via Discord Claude Dev";
+}
+
+/**
  * 変更を取り消し（最後のコミットまで戻す）
  */
 export function discardChanges(cwd) {
