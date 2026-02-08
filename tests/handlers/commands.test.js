@@ -73,7 +73,7 @@ describe("COMMANDS", () => {
     const expectedKeys = [
       "!help", "!register", "!unregister", "!projects",
       "!status", "!log", "!diff", "!commit",
-      "!discard", "!abort", "!reset", "!session",
+      "!discard", "!abort", "!reset", "!session", "!close",
     ];
     expect(Object.keys(COMMANDS)).toEqual(expectedKeys);
   });

@@ -48,6 +48,11 @@ export const THREAD = {
   NAME_MAX_LENGTH: 100,
 };
 
+// ストリーミング表示
+export const STREAMING = {
+  FLUSH_INTERVAL_MS: 2000, // バッファのフラッシュ間隔
+};
+
 // グレースフルシャットダウン
 export const SHUTDOWN = {
   WAIT_TIMEOUT_MS: 5000,

@@ -21,10 +21,21 @@ vi.mock("../../project-manager.js", () => ({
   },
 }));
 
-vi.mock("../../utils/discord.js", () => ({
-  sendLong: vi.fn(),
-  sendConfirmation: vi.fn(),
-}));
+vi.mock("../../utils/discord.js", () => {
+  class MockStreamingDisplay {
+    constructor() {
+      MockStreamingDisplay.lastInstance = this;
+      this.addText = vi.fn();
+      this.addToolUse = vi.fn().mockResolvedValue(undefined);
+      this.finish = vi.fn().mockResolvedValue(undefined);
+    }
+  }
+  MockStreamingDisplay.lastInstance = null;
+  return {
+    sendConfirmation: vi.fn(),
+    StreamingDisplay: MockStreamingDisplay,
+  };
+});
 
 vi.mock("../../utils/context.js", async (importOriginal) => {
   const actual = await importOriginal();
@@ -39,7 +50,7 @@ import { handleClaudeRequest, getLastPrompt, clearLastPrompt } from "../../handl
 import { runClaude, isRunning } from "../../claude-runner.js";
 import * as git from "../../git-manager.js";
 import projectManager from "../../project-manager.js";
-import { sendLong, sendConfirmation } from "../../utils/discord.js";
+import { sendConfirmation, StreamingDisplay } from "../../utils/discord.js";
 
 function createMockThread(threadId = "thread-1") {
   return {
@@ -126,14 +137,17 @@ describe("handleClaudeRequest", () => {
     expect(msg._thread.send).toHaveBeenCalledWith(expect.stringContaining("実行中"));
   });
 
-  it("sends output to thread, not to original channel", async () => {
+  it("creates StreamingDisplay and passes onProgress to runClaude", async () => {
     projectManager.get.mockReturnValue({ name: "app", path: "/app" });
     runClaude.mockResolvedValue({ success: true, output: "result text" });
     git.isGitRepo.mockReturnValue(false);
     const msg = createMockMessage();
     await handleClaudeRequest(msg);
-    expect(sendLong).toHaveBeenCalledWith(msg._thread, "result text");
-    expect(msg.channel.send).not.toHaveBeenCalled();
+    expect(runClaude).toHaveBeenCalledWith("do something", "/app", expect.objectContaining({
+      onProgress: expect.any(Function),
+    }));
+    expect(StreamingDisplay.lastInstance).not.toBeNull();
+    expect(StreamingDisplay.lastInstance.finish).toHaveBeenCalled();
   });
 
   it("sends confirmation to thread when git changes exist", async () => {

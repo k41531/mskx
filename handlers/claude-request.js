@@ -2,7 +2,7 @@ import { codeBlock } from "discord.js";
 import { runClaude, isRunning } from "../claude-runner.js";
 import * as git from "../git-manager.js";
 import projectManager from "../project-manager.js";
-import { sendLong, sendConfirmation } from "../utils/discord.js";
+import { sendConfirmation, StreamingDisplay } from "../utils/discord.js";
 import { getProjectChannelId, getContextId, buildThreadName } from "../utils/context.js";
 import { CLAUDE, DISCORD, THREAD } from "../config.js";
 import createLogger from "../utils/logger.js";
@@ -79,13 +79,24 @@ export async function handleClaudeRequest(message) {
   // プロンプトを保持（コミットメッセージ生成用）
   lastPrompts.set(contextId, message.content);
 
+  const streaming = new StreamingDisplay(thread);
+
   try {
     log.info("execution started", { project: project.name, path: project.path, contextId });
     const result = await runClaude(message.content, project.path, {
       timeout: CLAUDE.TIMEOUT_MS,
       contextId,
       channel: thread,
+      onProgress: async (event) => {
+        if (event.type === "assistant") {
+          streaming.addText(event.text);
+        } else if (event.type === "tool") {
+          await streaming.addToolUse(event.summary);
+        }
+      },
     });
+
+    await streaming.finish();
 
     log.info("execution completed", { success: result.success, outputLength: result.output?.length || 0, costUsd: result.costUsd || 0, numTurns: result.numTurns || 0 });
     if (result.error) log.warn("execution error", { error: result.error.substring(0, DISCORD.MAX_LOG_DISPLAY) });
@@ -97,11 +108,6 @@ export async function handleClaudeRequest(message) {
     if (!result.success && result.error) {
       await thread.send(`❌ **エラー**\n${codeBlock(result.error.substring(0, DISCORD.MAX_ERROR_DISPLAY))}`);
       return;
-    }
-
-    // 出力を送信
-    if (result.output) {
-      await sendLong(thread, result.output);
     }
 
     // 変更があればコミット確認（gitリポジトリの場合のみ）
@@ -117,6 +123,7 @@ export async function handleClaudeRequest(message) {
       }
     }
   } catch (e) {
+    await streaming.finish();
     await message.reactions.removeAll().catch(() => {});
     await message.react("💥");
     await thread.send(`💥 予期しないエラー: ${e.message}`);

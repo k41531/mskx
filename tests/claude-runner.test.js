@@ -284,6 +284,111 @@ describe("runClaude", () => {
     expect(cancelPendingQuestion).toHaveBeenCalledWith("test-channel");
   });
 
+  it("calls onProgress with assistant text", async () => {
+    query.mockReturnValue(
+      mockQueryResult([
+        { type: "system", subtype: "init", session_id: "sess-1" },
+        {
+          type: "assistant",
+          message: { content: [{ type: "text", text: "Hello from Claude" }] },
+          session_id: "sess-1",
+        },
+        { type: "result", subtype: "success", session_id: "sess-1", result: "Hello from Claude" },
+      ])
+    );
+
+    const onProgress = vi.fn();
+    await runClaude("test", "/project", { contextId: "test-channel", onProgress });
+
+    expect(onProgress).toHaveBeenCalledWith({ type: "assistant", text: "Hello from Claude" });
+  });
+
+  it("calls onProgress with tool detail from assistant tool_use block", async () => {
+    query.mockReturnValue(
+      mockQueryResult([
+        { type: "system", subtype: "init", session_id: "sess-1" },
+        {
+          type: "assistant",
+          message: {
+            content: [
+              { type: "text", text: "Let me read that file." },
+              { type: "tool_use", name: "Read", input: { file_path: "/src/index.js" } },
+            ],
+          },
+          session_id: "sess-1",
+        },
+        { type: "result", subtype: "success", session_id: "sess-1", result: "ok" },
+      ])
+    );
+
+    const onProgress = vi.fn();
+    await runClaude("test", "/project", { contextId: "test-channel", onProgress });
+
+    expect(onProgress).toHaveBeenCalledWith({ type: "tool", summary: "🔧 Read: /src/index.js" });
+    expect(onProgress).toHaveBeenCalledWith({ type: "assistant", text: "Let me read that file." });
+  });
+
+  it("calls onProgress with tool name only when no detail available", async () => {
+    query.mockReturnValue(
+      mockQueryResult([
+        { type: "system", subtype: "init", session_id: "sess-1" },
+        {
+          type: "assistant",
+          message: {
+            content: [
+              { type: "tool_use", name: "Glob", input: {} },
+            ],
+          },
+          session_id: "sess-1",
+        },
+        { type: "result", subtype: "success", session_id: "sess-1", result: "ok" },
+      ])
+    );
+
+    const onProgress = vi.fn();
+    await runClaude("test", "/project", { contextId: "test-channel", onProgress });
+
+    expect(onProgress).toHaveBeenCalledWith({ type: "tool", summary: "🔧 Glob" });
+  });
+
+  it("calls onProgress with tool use summary", async () => {
+    query.mockReturnValue(
+      mockQueryResult([
+        { type: "system", subtype: "init", session_id: "sess-1" },
+        {
+          type: "tool_use_summary",
+          summary: "Read src/index.js",
+          preceding_tool_use_ids: [],
+          session_id: "sess-1",
+        },
+        { type: "result", subtype: "success", session_id: "sess-1", result: "ok" },
+      ])
+    );
+
+    const onProgress = vi.fn();
+    await runClaude("test", "/project", { contextId: "test-channel", onProgress });
+
+    expect(onProgress).toHaveBeenCalledWith({ type: "tool", summary: "Read src/index.js" });
+  });
+
+  it("does not call onProgress when not provided", async () => {
+    query.mockReturnValue(
+      mockQueryResult([
+        { type: "system", subtype: "init", session_id: "sess-1" },
+        {
+          type: "assistant",
+          message: { content: [{ type: "text", text: "Hello" }] },
+          session_id: "sess-1",
+        },
+        { type: "result", subtype: "success", session_id: "sess-1", result: "ok" },
+      ])
+    );
+
+    // Should not throw even without onProgress
+    const result = await runClaude("test", "/project", { contextId: "test-channel" });
+    expect(result.success).toBe(true);
+  });
+
   it("handles abort error", async () => {
     query.mockImplementation(() => {
       const err = new Error("aborted");

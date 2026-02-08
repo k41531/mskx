@@ -61,6 +61,20 @@ setInterval(() => {
 }, SESSION.CLEANUP_INTERVAL_MS);
 
 /**
+ * ツール使用の表示用詳細を生成
+ */
+function formatToolDetail(toolName, input) {
+  let detail = input?.file_path || input?.pattern || input?.command || input?.url || "";
+  if (detail) {
+    if (detail.length > 100) {
+      detail = detail.substring(0, 97) + "...";
+    }
+    return `🔧 ${toolName}: ${detail}`;
+  }
+  return `🔧 ${toolName}`;
+}
+
+/**
  * Claude Code SDK を使って指示を実行する
  *
  * @param {string} prompt - 指示内容
@@ -69,10 +83,12 @@ setInterval(() => {
  * @param {string} options.contextId - セッション管理用ID（スレッドID or チャンネルID）
  * @param {import('discord.js').TextBasedChannel} [options.channel] - 応答先チャンネル/スレッド（質問機能用）
  * @param {number} options.timeout - タイムアウト（ms、デフォルト10分）
+ * @param {function} [options.onProgress] - ストリーミング進捗コールバック
+ *   呼び出し形式: onProgress({ type: "assistant", text }) または onProgress({ type: "tool", summary })
  * @returns {Promise<{success: boolean, output: string, error?: string, costUsd?: number, numTurns?: number}>}
  */
 export async function runClaude(prompt, cwd, options = {}) {
-  const { contextId, channel, timeout = CLAUDE.TIMEOUT_MS, _retried = false } = options;
+  const { contextId, channel, timeout = CLAUDE.TIMEOUT_MS, onProgress, _retried = false } = options;
 
   log.info("execution started", { cwd, prompt: prompt.substring(0, 80) });
 
@@ -169,6 +185,33 @@ export async function runClaude(prompt, cwd, options = {}) {
         session.sessionId = message.session_id;
         saveSessions(sessions);
         log.info("session initialized", { sessionId: session.sessionId });
+      }
+
+      // ストリーミング: Claudeのテキスト応答 + ツール使用
+      if (message.type === "assistant" && onProgress) {
+        const content = message.message?.content || [];
+
+        // ツール使用ブロックを検出して通知
+        for (const block of content) {
+          if (block.type === "tool_use") {
+            const detail = formatToolDetail(block.name, block.input);
+            await onProgress({ type: "tool", summary: detail });
+          }
+        }
+
+        // テキスト応答を通知
+        const textParts = content
+          .filter((block) => block.type === "text")
+          .map((block) => block.text);
+        const text = textParts.join("\n");
+        if (text) {
+          await onProgress({ type: "assistant", text });
+        }
+      }
+
+      // ストリーミング: ツール使用サマリー
+      if (message.type === "tool_use_summary" && onProgress) {
+        await onProgress({ type: "tool", summary: message.summary });
       }
 
       // 最終結果

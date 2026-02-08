@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 vi.mock("discord.js", () => {
   function EmbedBuilder() {
@@ -25,7 +25,7 @@ vi.mock("discord.js", () => {
   };
 });
 
-import { sendLong, sendConfirmation } from "../../utils/discord.js";
+import { sendLong, sendConfirmation, StreamingDisplay } from "../../utils/discord.js";
 
 function createMockChannel() {
   return {
@@ -77,5 +77,94 @@ describe("sendConfirmation", () => {
     const call = channel.send.mock.calls[0][0];
     expect(call).toHaveProperty("embeds");
     expect(call).toHaveProperty("components");
+  });
+});
+
+describe("StreamingDisplay", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("buffers text and flushes on interval", async () => {
+    const channel = createMockChannel();
+    const streaming = new StreamingDisplay(channel, 1000);
+    streaming.addText("hello ");
+    streaming.addText("world");
+    expect(channel.send).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(channel.send).toHaveBeenCalledTimes(1);
+    expect(channel.send.mock.calls[0][0]).toContain("hello world");
+
+    await streaming.finish();
+  });
+
+  it("sends tool use immediately after flushing buffer", async () => {
+    const channel = createMockChannel();
+    const streaming = new StreamingDisplay(channel, 2000);
+    streaming.addText("some text");
+    await streaming.addToolUse("🔧 Read src/index.js");
+
+    // Buffer should have been flushed first, then tool use sent
+    expect(channel.send).toHaveBeenCalledTimes(2);
+    expect(channel.send.mock.calls[0][0]).toContain("some text");
+    expect(channel.send.mock.calls[1][0]).toBe("🔧 Read src/index.js");
+
+    await streaming.finish();
+  });
+
+  it("finish flushes remaining buffer and stops timer", async () => {
+    const channel = createMockChannel();
+    const streaming = new StreamingDisplay(channel, 2000);
+    streaming.addText("remaining");
+    await streaming.finish();
+
+    expect(channel.send).toHaveBeenCalledTimes(1);
+    expect(channel.send.mock.calls[0][0]).toContain("remaining");
+
+    // After finish, addText should be ignored
+    streaming.addText("ignored");
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(channel.send).toHaveBeenCalledTimes(1);
+  });
+
+  it("splits long text into multiple messages", async () => {
+    const channel = createMockChannel();
+    const streaming = new StreamingDisplay(channel, 1000);
+    streaming.addText("x".repeat(4000));
+    await streaming.finish();
+
+    expect(channel.send.mock.calls.length).toBeGreaterThan(1);
+  });
+
+  it("does nothing when buffer is empty", async () => {
+    const channel = createMockChannel();
+    const streaming = new StreamingDisplay(channel, 1000);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(channel.send).not.toHaveBeenCalled();
+    await streaming.finish();
+    expect(channel.send).not.toHaveBeenCalled();
+  });
+
+  it("ignores empty text", async () => {
+    const channel = createMockChannel();
+    const streaming = new StreamingDisplay(channel, 1000);
+    streaming.addText("");
+    streaming.addText(null);
+    await streaming.finish();
+    expect(channel.send).not.toHaveBeenCalled();
+  });
+
+  it("finish is idempotent", async () => {
+    const channel = createMockChannel();
+    const streaming = new StreamingDisplay(channel, 1000);
+    streaming.addText("test");
+    await streaming.finish();
+    await streaming.finish();
+    expect(channel.send).toHaveBeenCalledTimes(1);
   });
 });

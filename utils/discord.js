@@ -5,7 +5,7 @@ import {
   ButtonStyle,
   codeBlock,
 } from "discord.js";
-import { DISCORD, COLORS } from "../config.js";
+import { DISCORD, COLORS, STREAMING } from "../config.js";
 
 /**
  * Discordのメッセージ文字数制限に合わせて分割送信
@@ -63,4 +63,76 @@ export async function sendConfirmation(channel, summary, diffStat) {
   );
 
   await channel.send({ embeds: [embed], components: [row] });
+}
+
+/**
+ * ストリーミング表示を管理するクラス
+ * Claudeの応答をバッファリングし、定期的にDiscordへ送信する
+ */
+export class StreamingDisplay {
+  constructor(channel, flushIntervalMs = STREAMING.FLUSH_INTERVAL_MS) {
+    this.channel = channel;
+    this.buffer = "";
+    this.finished = false;
+    this.flushIntervalMs = flushIntervalMs;
+    this.timer = setInterval(() => this._flush(), this.flushIntervalMs);
+  }
+
+  /**
+   * テキスト応答をバッファに追加
+   */
+  addText(text) {
+    if (!text || this.finished) return;
+    this.buffer += text;
+  }
+
+  /**
+   * ツール使用を即座に表示
+   */
+  async addToolUse(summary) {
+    if (this.finished) return;
+    // バッファにテキストが溜まっていたら先にフラッシュ
+    await this._flush();
+    const display = summary.length > DISCORD.MAX_MESSAGE_LENGTH
+      ? summary.substring(0, DISCORD.MAX_MESSAGE_LENGTH - 3) + "..."
+      : summary;
+    await this.channel.send(display).catch(() => {});
+  }
+
+  /**
+   * バッファ内のテキストをDiscordに送信
+   */
+  async _flush() {
+    if (!this.buffer) return;
+    const text = this.buffer;
+    this.buffer = "";
+    await this._sendChunked(text);
+  }
+
+  /**
+   * テキストを分割して送信
+   */
+  async _sendChunked(text) {
+    const MAX = DISCORD.MAX_MESSAGE_LENGTH;
+    if (text.length <= MAX) {
+      await this.channel.send(codeBlock(text)).catch(() => {});
+      return;
+    }
+    let remaining = text;
+    while (remaining.length > 0) {
+      const chunk = remaining.substring(0, MAX);
+      remaining = remaining.substring(MAX);
+      await this.channel.send(codeBlock(chunk)).catch(() => {});
+    }
+  }
+
+  /**
+   * ストリーミング完了 — 残りバッファをフラッシュしてタイマー停止
+   */
+  async finish() {
+    if (this.finished) return;
+    this.finished = true;
+    clearInterval(this.timer);
+    await this._flush();
+  }
 }
