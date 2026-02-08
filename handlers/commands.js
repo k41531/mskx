@@ -188,9 +188,13 @@ async function handleClose(message) {
     return;
   }
   resetSession(getContextId(message));
-  await channel.send("🔒 スレッドを閉じました");
-  await channel.setLocked(true);
-  await channel.setArchived(true);
+  try {
+    await channel.send("🔒 スレッドを閉じました");
+    await channel.setLocked(true);
+    await channel.setArchived(true);
+  } catch (e) {
+    await message.reply(`❌ スレッドの閉鎖に失敗しました: ${e.message}`);
+  }
 }
 
 async function handleSession(message) {

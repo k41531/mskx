@@ -65,7 +65,12 @@ client.on("messageCreate", async (message) => {
   );
   if (commandKey) {
     log.info("command", { command: commandKey });
-    await COMMANDS[commandKey](message);
+    try {
+      await COMMANDS[commandKey](message);
+    } catch (e) {
+      log.error("command failed", { command: commandKey, error: e.message });
+      await message.reply("❌ コマンドの実行中にエラーが発生しました").catch(() => {});
+    }
     return;
   }
 
