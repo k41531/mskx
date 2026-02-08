@@ -1,12 +1,14 @@
 import { EmbedBuilder, codeBlock } from "discord.js";
-import * as git from "../git-manager.js";
-import projectManager from "../project-manager.js";
-import { abortProcess, resetSession, getSessionInfo } from "../claude-runner.js";
-import { sendLong } from "../utils/discord.js";
-import { getProjectChannelId, getContextId } from "../utils/context.js";
-import { COLORS } from "../config.js";
+import type { Message } from "discord.js";
+import * as git from "../git-manager.ts";
+import projectManager from "../project-manager.ts";
+import { abortProcess, resetSession, getSessionInfo } from "../claude-runner.ts";
+import { sendLong } from "../utils/discord.ts";
+import { getProjectChannelId, getContextId } from "../utils/context.ts";
+import { COLORS } from "../config.ts";
+import type { CommandHandler } from "../types.ts";
 
-async function handleHelp(message) {
+async function handleHelp(message: Message): Promise<void> {
   const embed = new EmbedBuilder()
     .setTitle("🤖 Discord Claude Dev — コマンド一覧")
     .setDescription("Discordからコードを書かせるBotです")
@@ -50,7 +52,7 @@ async function handleHelp(message) {
   await message.reply({ embeds: [embed] });
 }
 
-async function handleRegister(message) {
+async function handleRegister(message: Message): Promise<void> {
   const args = message.content.replace("!register", "").trim().split(/\s+/);
   if (args.length < 2) {
     await message.reply("使い方: `!register <プロジェクト名> <パス>`");
@@ -67,16 +69,16 @@ async function handleRegister(message) {
       `✅ プロジェクト **${project.name}** を登録しました\nパス: \`${project.path}\``
     );
   } catch (e) {
-    await message.reply(`❌ 登録失敗: ${e.message}`);
+    await message.reply(`❌ 登録失敗: ${(e as Error).message}`);
   }
 }
 
-async function handleUnregister(message) {
+async function handleUnregister(message: Message): Promise<void> {
   projectManager.unregister(getProjectChannelId(message));
   await message.reply("✅ このチャンネルのプロジェクト登録を解除しました");
 }
 
-async function handleProjects(message) {
+async function handleProjects(message: Message): Promise<void> {
   const projects = projectManager.list();
   if (projects.length === 0) {
     await message.reply("登録されたプロジェクトはありません");
@@ -88,7 +90,7 @@ async function handleProjects(message) {
   await message.reply(`📁 **登録済みプロジェクト**\n${list}`);
 }
 
-async function handleStatus(message) {
+async function handleStatus(message: Message): Promise<void> {
   const project = projectManager.get(getProjectChannelId(message));
   if (!project) {
     await message.reply("このチャンネルにプロジェクトが登録されていません。`!register` で登録してください");
@@ -105,11 +107,11 @@ async function handleStatus(message) {
       `📊 **${project.name}** (${branch})\n${codeBlock(statusText)}`
     );
   } catch (e) {
-    await message.reply(`❌ エラー: ${e.message}`);
+    await message.reply(`❌ エラー: ${(e as Error).message}`);
   }
 }
 
-async function handleLog(message) {
+async function handleLog(message: Message): Promise<void> {
   const project = projectManager.get(getProjectChannelId(message));
   if (!project) {
     await message.reply("プロジェクトが登録されていません");
@@ -119,11 +121,11 @@ async function handleLog(message) {
     const logs = git.getRecentLogs(project.path);
     await message.reply(`📜 **直近のコミット**\n${codeBlock(logs)}`);
   } catch (e) {
-    await message.reply(`❌ エラー: ${e.message}`);
+    await message.reply(`❌ エラー: ${(e as Error).message}`);
   }
 }
 
-async function handleDiff(message) {
+async function handleDiff(message: Message): Promise<void> {
   const project = projectManager.get(getProjectChannelId(message));
   if (!project) {
     await message.reply("プロジェクトが登録されていません");
@@ -131,13 +133,13 @@ async function handleDiff(message) {
   }
   try {
     const diff = git.getDiff(project.path);
-    await sendLong(message.channel, diff);
+    await sendLong(message.channel as import("discord.js").SendableChannels, diff);
   } catch (e) {
-    await message.reply(`❌ エラー: ${e.message}`);
+    await message.reply(`❌ エラー: ${(e as Error).message}`);
   }
 }
 
-async function handleManualCommit(message) {
+async function handleManualCommit(message: Message): Promise<void> {
   const project = projectManager.get(getProjectChannelId(message));
   if (!project) {
     await message.reply("プロジェクトが登録されていません");
@@ -149,11 +151,11 @@ async function handleManualCommit(message) {
     const result = git.commitAndPush(project.path, commitMessage);
     await message.reply(result.success ? `✅ ${result.message}` : `⚠️ ${result.message}`);
   } catch (e) {
-    await message.reply(`❌ エラー: ${e.message}`);
+    await message.reply(`❌ エラー: ${(e as Error).message}`);
   }
 }
 
-async function handleDiscard(message) {
+async function handleDiscard(message: Message): Promise<void> {
   const project = projectManager.get(getProjectChannelId(message));
   if (!project) {
     await message.reply("プロジェクトが登録されていません");
@@ -163,11 +165,11 @@ async function handleDiscard(message) {
     git.discardChanges(project.path);
     await message.reply("🗑️ 未コミットの変更をすべて破棄しました");
   } catch (e) {
-    await message.reply(`❌ エラー: ${e.message}`);
+    await message.reply(`❌ エラー: ${(e as Error).message}`);
   }
 }
 
-async function handleAbort(message) {
+async function handleAbort(message: Message): Promise<void> {
   const aborted = abortProcess(getContextId(message));
   if (aborted) {
     await message.reply("⏹️ 中断をリクエストしました");
@@ -176,12 +178,12 @@ async function handleAbort(message) {
   }
 }
 
-async function handleReset(message) {
+async function handleReset(message: Message): Promise<void> {
   resetSession(getContextId(message));
   await message.reply("🔄 セッションをリセットしました。次のメッセージから新しい会話が始まります");
 }
 
-async function handleClose(message) {
+async function handleClose(message: Message): Promise<void> {
   const channel = message.channel;
   if (!channel.isThread()) {
     await message.reply("このコマンドはスレッド内でのみ使用できます");
@@ -193,11 +195,11 @@ async function handleClose(message) {
     await channel.setLocked(true);
     await channel.setArchived(true);
   } catch (e) {
-    await message.reply(`❌ スレッドの閉鎖に失敗しました: ${e.message}`);
+    await message.reply(`❌ スレッドの閉鎖に失敗しました: ${(e as Error).message}`);
   }
 }
 
-async function handleSession(message) {
+async function handleSession(message: Message): Promise<void> {
   const info = getSessionInfo(getContextId(message));
   if (!info) {
     await message.reply("このチャンネルにアクティブなセッションはありません");
@@ -217,7 +219,7 @@ async function handleSession(message) {
   await message.reply({ embeds: [embed] });
 }
 
-export const COMMANDS = {
+export const COMMANDS: Record<string, CommandHandler> = {
   "!help": handleHelp,
   "!register": handleRegister,
   "!unregister": handleUnregister,

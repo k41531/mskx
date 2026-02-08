@@ -1,12 +1,13 @@
 import { codeBlock } from "discord.js";
-import * as git from "../git-manager.js";
-import projectManager from "../project-manager.js";
-import { isAllowed } from "../utils/permissions.js";
-import { getProjectChannelId, getContextId } from "../utils/context.js";
-import { DISCORD } from "../config.js";
-import { getLastPrompt, clearLastPrompt } from "./claude-request.js";
+import type { Interaction } from "discord.js";
+import * as git from "../git-manager.ts";
+import projectManager from "../project-manager.ts";
+import { isAllowed } from "../utils/permissions.ts";
+import { getProjectChannelId, getContextId } from "../utils/context.ts";
+import { DISCORD } from "../config.ts";
+import { getLastPrompt, clearLastPrompt } from "./claude-request.ts";
 
-export async function handleInteraction(interaction) {
+export async function handleInteraction(interaction: Interaction): Promise<void> {
   if (!interaction.isButton()) return;
   if (!isAllowed(interaction.user.id)) {
     await interaction.reply({
@@ -45,7 +46,7 @@ export async function handleInteraction(interaction) {
         });
       } catch (e) {
         await interaction.update({
-          content: `❌ コミット失敗: ${e.message}`,
+          content: `❌ コミット失敗: ${(e as Error).message}`,
           embeds: [],
           components: [],
         });
@@ -63,7 +64,7 @@ export async function handleInteraction(interaction) {
         });
       } catch (e) {
         await interaction.update({
-          content: `❌ 破棄失敗: ${e.message}`,
+          content: `❌ 破棄失敗: ${(e as Error).message}`,
           embeds: [],
           components: [],
         });

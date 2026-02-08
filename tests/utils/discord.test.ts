@@ -1,36 +1,36 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 vi.mock("discord.js", () => {
-  function EmbedBuilder() {
-    this.setTitle = vi.fn().mockReturnValue(this);
-    this.setDescription = vi.fn().mockReturnValue(this);
-    this.addFields = vi.fn().mockReturnValue(this);
-    this.setColor = vi.fn().mockReturnValue(this);
-    this.setTimestamp = vi.fn().mockReturnValue(this);
+  class EmbedBuilder {
+    setTitle() { return this; }
+    setDescription() { return this; }
+    addFields() { return this; }
+    setColor() { return this; }
+    setTimestamp() { return this; }
   }
-  function ActionRowBuilder() {
-    this.addComponents = vi.fn().mockReturnValue(this);
+  class ActionRowBuilder {
+    addComponents() { return this; }
   }
-  function ButtonBuilder() {
-    this.setCustomId = vi.fn().mockReturnValue(this);
-    this.setLabel = vi.fn().mockReturnValue(this);
-    this.setStyle = vi.fn().mockReturnValue(this);
+  class ButtonBuilder {
+    setCustomId() { return this; }
+    setLabel() { return this; }
+    setStyle() { return this; }
   }
   return {
     EmbedBuilder,
     ActionRowBuilder,
     ButtonBuilder,
     ButtonStyle: { Success: 1, Danger: 4, Secondary: 2 },
-    codeBlock: vi.fn((text) => `\`\`\`\n${text}\n\`\`\``),
+    codeBlock: vi.fn((text: string) => `\`\`\`\n${text}\n\`\`\``),
   };
 });
 
-import { sendLong, sendConfirmation, StreamingDisplay } from "../../utils/discord.js";
+import { sendLong, sendConfirmation, StreamingDisplay } from "../../utils/discord.ts";
 
 function createMockChannel() {
   return {
     send: vi.fn().mockResolvedValue({}),
-  };
+  } as any;
 }
 
 beforeEach(() => {

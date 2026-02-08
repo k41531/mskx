@@ -2,8 +2,10 @@
  * 軽量構造化ロガー（JSON行形式、外部依存なし）
  */
 
-function createLogger(module) {
-  function log(level, msg, data = {}) {
+import type { Logger } from "../types.ts";
+
+function createLogger(module: string): Logger {
+  function log(level: string, msg: string, data: Record<string, unknown> = {}) {
     const entry = {
       ts: new Date().toISOString(),
       level,

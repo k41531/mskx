@@ -3,21 +3,19 @@ import fs from "fs";
 /**
  * PID が生存しているか確認
  */
-function isProcessAlive(pid) {
+function isProcessAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
   } catch (e) {
-    return e.code === "EPERM";
+    return (e as NodeJS.ErrnoException).code === "EPERM";
   }
 }
 
 /**
  * PID ロックを取得する。別のプロセスがロックを保持中なら process.exit(1) で終了。
- *
- * @param {string} lockPath - ロックファイルのパス
  */
-export function acquireLock(lockPath) {
+export function acquireLock(lockPath: string): void {
   if (fs.existsSync(lockPath)) {
     const existingPid = parseInt(fs.readFileSync(lockPath, "utf-8").trim(), 10);
 
@@ -38,10 +36,8 @@ export function acquireLock(lockPath) {
 
 /**
  * PID ロックを解放する。自分の PID の場合のみ削除。
- *
- * @param {string} lockPath - ロックファイルのパス
  */
-export function releaseLock(lockPath) {
+export function releaseLock(lockPath: string): void {
   try {
     if (!fs.existsSync(lockPath)) return;
 

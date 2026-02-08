@@ -1,41 +1,36 @@
 import { codeBlock } from "discord.js";
-import { runClaude, isRunning } from "../claude-runner.js";
-import * as git from "../git-manager.js";
-import projectManager from "../project-manager.js";
-import { sendConfirmation, StreamingDisplay } from "../utils/discord.js";
-import { getProjectChannelId, getContextId, buildThreadName } from "../utils/context.js";
-import { CLAUDE, DISCORD, THREAD } from "../config.js";
-import createLogger from "../utils/logger.js";
+import type { Message } from "discord.js";
+import { runClaude, isRunning } from "../claude-runner.ts";
+import * as git from "../git-manager.ts";
+import projectManager from "../project-manager.ts";
+import { sendConfirmation, StreamingDisplay } from "../utils/discord.ts";
+import { getProjectChannelId, getContextId, buildThreadName } from "../utils/context.ts";
+import { CLAUDE, DISCORD, THREAD } from "../config.ts";
+import createLogger from "../utils/logger.ts";
 
 const log = createLogger("claude-request");
 
 // コンテキストごとに最後のプロンプトを保持（コミットメッセージ生成用）
-const lastPrompts = new Map();
+const lastPrompts = new Map<string, string>();
 
 /**
  * コンテキストの最後のプロンプトを取得
- * @param {string} contextId
- * @returns {string|null}
  */
-export function getLastPrompt(contextId) {
+export function getLastPrompt(contextId: string): string | null {
   return lastPrompts.get(contextId) || null;
 }
 
 /**
  * コンテキストの最後のプロンプトをクリア
- * @param {string} contextId
  */
-export function clearLastPrompt(contextId) {
+export function clearLastPrompt(contextId: string): void {
   lastPrompts.delete(contextId);
 }
 
 /**
  * スレッドを解決する（チャンネルなら新規作成、スレッドならそのまま返す）
- *
- * @param {import('discord.js').Message} message
- * @returns {Promise<import('discord.js').ThreadChannel>}
  */
-async function resolveThread(message) {
+async function resolveThread(message: Message) {
   if (message.channel.isThread()) {
     return message.channel;
   }
@@ -45,7 +40,7 @@ async function resolveThread(message) {
   });
 }
 
-export async function handleClaudeRequest(message) {
+export async function handleClaudeRequest(message: Message): Promise<void> {
   const projectChannelId = getProjectChannelId(message);
   const project = projectManager.get(projectChannelId);
   if (!project) {
@@ -60,7 +55,7 @@ export async function handleClaudeRequest(message) {
   try {
     thread = await resolveThread(message);
   } catch (e) {
-    log.error("failed to create thread", { error: e.message });
+    log.error("failed to create thread", { error: (e as Error).message });
     await message.reply("❌ スレッドの作成に失敗しました");
     return;
   }
@@ -91,7 +86,7 @@ export async function handleClaudeRequest(message) {
         if (event.type === "assistant") {
           streaming.addText(event.text);
         } else if (event.type === "tool") {
-          await streaming.addToolUse(event.summary);
+          await streaming.addToolUse(event.summary!);
         }
       },
     });
@@ -126,6 +121,6 @@ export async function handleClaudeRequest(message) {
     await streaming.finish();
     await message.reactions.removeAll().catch(() => {});
     await message.react("💥");
-    await thread.send(`💥 予期しないエラー: ${e.message}`);
+    await thread.send(`💥 予期しないエラー: ${(e as Error).message}`);
   }
 }

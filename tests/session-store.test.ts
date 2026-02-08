@@ -10,7 +10,7 @@ vi.mock("fs", () => ({
   },
 }));
 
-vi.mock("../utils/logger.js", () => ({
+vi.mock("../utils/logger.ts", () => ({
   default: () => ({
     info: vi.fn(),
     warn: vi.fn(),
@@ -19,8 +19,10 @@ vi.mock("../utils/logger.js", () => ({
   }),
 }));
 
-import fs from "fs";
-import { loadSessions, saveSessions } from "../session-store.js";
+import _fs from "fs";
+import { loadSessions, saveSessions } from "../session-store.ts";
+
+const fs = vi.mocked(_fs);
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -113,12 +115,12 @@ describe("saveSessions", () => {
 
     const sessions = new Map([
       ["ch1", { sessionId: "sess-1", lastActivity: 1000, running: true, abortController: {} }],
-    ]);
+    ]) as any;
 
     saveSessions(sessions);
 
     expect(fs.writeFileSync).toHaveBeenCalledTimes(1);
-    const [tmpPath, content] = fs.writeFileSync.mock.calls[0];
+    const [tmpPath, content] = fs.writeFileSync.mock.calls[0] as [string, string];
     expect(tmpPath).toMatch(/sessions\.json\.tmp$/);
 
     const written = JSON.parse(content);
@@ -127,7 +129,7 @@ describe("saveSessions", () => {
     expect(written.ch1.abortController).toBeUndefined();
 
     expect(fs.renameSync).toHaveBeenCalledTimes(1);
-    const [from, to] = fs.renameSync.mock.calls[0];
+    const [from, to] = fs.renameSync.mock.calls[0] as [string, string];
     expect(from).toMatch(/sessions\.json\.tmp$/);
     expect(to).toMatch(/sessions\.json$/);
     expect(to).not.toMatch(/\.tmp$/);
@@ -139,18 +141,18 @@ describe("saveSessions", () => {
     const sessions = new Map([
       ["ch1", { sessionId: "sess-1", lastActivity: 1000 }],
       ["ch2", { sessionId: null, lastActivity: 2000 }],
-    ]);
+    ]) as any;
 
     saveSessions(sessions);
 
-    const written = JSON.parse(fs.writeFileSync.mock.calls[0][1]);
+    const written = JSON.parse(fs.writeFileSync.mock.calls[0][1] as string);
     expect(Object.keys(written)).toEqual(["ch1"]);
   });
 
   it("creates data directory if it does not exist", () => {
     fs.existsSync.mockReturnValue(false);
 
-    saveSessions(new Map([["ch1", { sessionId: "s1", lastActivity: 1 }]]));
+    saveSessions(new Map([["ch1", { sessionId: "s1", lastActivity: 1 }]]) as any);
 
     expect(fs.mkdirSync).toHaveBeenCalledWith(expect.stringMatching(/data$/), {
       recursive: true,
@@ -164,7 +166,7 @@ describe("saveSessions", () => {
     });
 
     expect(() => {
-      saveSessions(new Map([["ch1", { sessionId: "s1", lastActivity: 1 }]]));
+      saveSessions(new Map([["ch1", { sessionId: "s1", lastActivity: 1 }]]) as any);
     }).not.toThrow();
   });
 });

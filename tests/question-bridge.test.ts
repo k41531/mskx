@@ -17,13 +17,13 @@ import {
   hasPendingQuestion,
   cancelPendingQuestion,
   cancelAllPendingQuestions,
-} from "../question-bridge.js";
+} from "../question-bridge.ts";
 
 function createMockChannel(id = "ch1") {
   return {
     id,
     send: vi.fn().mockResolvedValue({}),
-  };
+  } as any;
 }
 
 beforeEach(() => {

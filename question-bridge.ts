@@ -1,20 +1,18 @@
 import { EmbedBuilder } from "discord.js";
-import { QUESTION, COLORS } from "./config.js";
-import createLogger from "./utils/logger.js";
+import type { SendableChannels } from "discord.js";
+import { QUESTION, COLORS } from "./config.ts";
+import createLogger from "./utils/logger.ts";
+import type { PendingQuestion } from "./types.ts";
 
 const log = createLogger("question-bridge");
 
 // channelId → { resolve, reject, timeoutId }
-const pendingQuestions = new Map();
+const pendingQuestions = new Map<string, PendingQuestion>();
 
 /**
  * Discord チャンネルに質問を送信し、ユーザーの返信を待つ
- *
- * @param {import('discord.js').TextChannel} channel
- * @param {string} question
- * @returns {Promise<string>} ユーザーの返信テキスト
  */
-export function askQuestion(channel, question) {
+export function askQuestion(channel: SendableChannels & { id: string }, question: string): Promise<string> {
   const channelId = channel.id;
 
   if (pendingQuestions.has(channelId)) {
@@ -37,7 +35,7 @@ export function askQuestion(channel, question) {
       .setFooter({ text: `${QUESTION.TIMEOUT_MS / 60000}分以内に返信してください` })
       .setTimestamp();
 
-    channel.send({ embeds: [embed] }).catch((err) => {
+    channel.send({ embeds: [embed] }).catch((err: Error) => {
       clearTimeout(timeoutId);
       pendingQuestions.delete(channelId);
       log.error("failed to send question", { channelId, error: err.message });
@@ -50,12 +48,8 @@ export function askQuestion(channel, question) {
 
 /**
  * ユーザーの返信を受け取り、待機中の質問を解決する
- *
- * @param {string} channelId
- * @param {string} content
- * @returns {boolean} 未回答の質問が存在して解決された場合 true
  */
-export function handleReply(channelId, content) {
+export function handleReply(channelId: string, content: string): boolean {
   const pending = pendingQuestions.get(channelId);
   if (!pending) return false;
 
@@ -69,14 +63,14 @@ export function handleReply(channelId, content) {
 /**
  * 未回答の質問があるか
  */
-export function hasPendingQuestion(channelId) {
+export function hasPendingQuestion(channelId: string): boolean {
   return pendingQuestions.has(channelId);
 }
 
 /**
  * 特定チャンネルの未回答質問をキャンセル
  */
-export function cancelPendingQuestion(channelId) {
+export function cancelPendingQuestion(channelId: string): void {
   const pending = pendingQuestions.get(channelId);
   if (pending) {
     clearTimeout(pending.timeoutId);
@@ -89,7 +83,7 @@ export function cancelPendingQuestion(channelId) {
 /**
  * 全チャンネルの未回答質問をキャンセル（シャットダウン用）
  */
-export function cancelAllPendingQuestions() {
+export function cancelAllPendingQuestions(): void {
   for (const [channelId, pending] of pendingQuestions) {
     clearTimeout(pending.timeoutId);
     pending.resolve("（質問がキャンセルされました）");

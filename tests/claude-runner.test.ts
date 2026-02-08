@@ -11,19 +11,22 @@ vi.mock("zod/v4", () => ({
   z: { string: () => ({ describe: () => ({}) }) },
 }));
 
-vi.mock("../question-bridge.js", () => ({
+vi.mock("../question-bridge.ts", () => ({
   askQuestion: vi.fn(),
   cancelPendingQuestion: vi.fn(),
 }));
 
-vi.mock("../session-store.js", () => ({
+vi.mock("../session-store.ts", () => ({
   loadSessions: vi.fn(() => new Map()),
   saveSessions: vi.fn(),
 }));
 
-import { query, createSdkMcpServer } from "@anthropic-ai/claude-agent-sdk";
-import { cancelPendingQuestion } from "../question-bridge.js";
-import { saveSessions } from "../session-store.js";
+import { query as _query, createSdkMcpServer } from "@anthropic-ai/claude-agent-sdk";
+import { cancelPendingQuestion } from "../question-bridge.ts";
+import { saveSessions as _saveSessions } from "../session-store.ts";
+
+const query = vi.mocked(_query) as any;
+const saveSessions = vi.mocked(_saveSessions);
 import {
   runClaude,
   abortProcess,
@@ -32,12 +35,12 @@ import {
   isRunning,
   abortAllSessions,
   getActiveSessions,
-} from "../claude-runner.js";
+} from "../claude-runner.ts";
 
 /**
  * Helper: create a mock async iterable that yields the given messages
  */
-function mockQueryResult(messages) {
+function mockQueryResult(messages: Record<string, unknown>[]): any {
   return {
     [Symbol.asyncIterator]() {
       let i = 0;
@@ -135,8 +138,8 @@ describe("runClaude", () => {
 
   it("prevents concurrent execution for same channel", async () => {
     // Create a query that never resolves
-    let resolveQuery;
-    const pendingQuery = new Promise((resolve) => {
+    let resolveQuery: () => void;
+    const pendingQuery = new Promise<void>((resolve) => {
       resolveQuery = resolve;
     });
 
@@ -163,7 +166,7 @@ describe("runClaude", () => {
     expect(second.error).toBe("前のタスクがまだ実行中です");
 
     // Clean up
-    resolveQuery();
+    resolveQuery!();
     await first;
   });
 
@@ -247,7 +250,7 @@ describe("runClaude", () => {
       ])
     );
 
-    const mockChannel = { id: "test-channel", send: vi.fn() };
+    const mockChannel = { id: "test-channel", send: vi.fn() } as any;
     await runClaude("test", "/project", { contextId: "test-channel", channel: mockChannel });
 
     expect(createSdkMcpServer).toHaveBeenCalledWith(
@@ -404,12 +407,12 @@ describe("runClaude", () => {
 
 describe("abortProcess", () => {
   it("returns true and aborts when session is running", async () => {
-    let resolveQuery;
-    query.mockReturnValue({
+    let resolveQuery: () => void;
+    (query as any).mockReturnValue({
       [Symbol.asyncIterator]() {
         return {
           async next() {
-            await new Promise((r) => { resolveQuery = r; });
+            await new Promise<void>((r) => { resolveQuery = r; });
             return { done: true };
           },
         };
@@ -422,7 +425,7 @@ describe("abortProcess", () => {
     const aborted = abortProcess("ch1");
     expect(aborted).toBe(true);
 
-    resolveQuery();
+    resolveQuery!();
     await execution;
   });
 
@@ -477,8 +480,8 @@ describe("getSessionInfo", () => {
         running: false,
       })
     );
-    expect(info.lastActivity).toBeDefined();
-    expect(typeof info.idleMinutes).toBe("number");
+    expect(info!.lastActivity).toBeDefined();
+    expect(typeof info!.idleMinutes).toBe("number");
   });
 });
 
@@ -500,12 +503,12 @@ describe("isRunning", () => {
 
 describe("abortAllSessions", () => {
   it("aborts all running sessions", async () => {
-    let resolvers = [];
-    query.mockReturnValue({
+    const resolvers: Array<() => void> = [];
+    (query as any).mockReturnValue({
       [Symbol.asyncIterator]() {
         return {
           async next() {
-            await new Promise((r) => resolvers.push(r));
+            await new Promise<void>((r) => resolvers.push(r));
             return { done: true };
           },
         };

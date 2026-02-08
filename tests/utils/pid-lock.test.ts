@@ -9,8 +9,10 @@ vi.mock("fs", () => ({
   },
 }));
 
-import fs from "fs";
-import { acquireLock, releaseLock } from "../../utils/pid-lock.js";
+import _fs from "fs";
+import { acquireLock, releaseLock } from "../../utils/pid-lock.ts";
+
+const fs = vi.mocked(_fs);
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -35,13 +37,14 @@ describe("acquireLock", () => {
 
     // process.kill(99999, 0) が ESRCH でスローする想定
     // 実際のテストでは PID 99999 が存在しない前提
-    const killSpy = vi.spyOn(process, "kill").mockImplementation((pid, sig) => {
+    const killSpy = vi.spyOn(process, "kill").mockImplementation(((pid: number, sig?: number | string) => {
       if (sig === 0) {
-        const err = new Error("no such process");
+        const err = new Error("no such process") as NodeJS.ErrnoException;
         err.code = "ESRCH";
         throw err;
       }
-    });
+      return true;
+    }) as typeof process.kill);
 
     acquireLock("/tmp/test.pid");
 
@@ -58,9 +61,9 @@ describe("acquireLock", () => {
     fs.existsSync.mockReturnValue(true);
     fs.readFileSync.mockReturnValue(String(process.pid));
 
-    const exitSpy = vi.spyOn(process, "exit").mockImplementation(() => {
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation((() => {
       throw new Error("process.exit called");
-    });
+    }) as () => never);
 
     expect(() => acquireLock("/tmp/test.pid")).toThrow("process.exit called");
     expect(exitSpy).toHaveBeenCalledWith(1);
@@ -72,16 +75,17 @@ describe("acquireLock", () => {
     fs.existsSync.mockReturnValue(true);
     fs.readFileSync.mockReturnValue("1");
 
-    const killSpy = vi.spyOn(process, "kill").mockImplementation((pid, sig) => {
+    const killSpy = vi.spyOn(process, "kill").mockImplementation(((pid: number, sig?: number | string) => {
       if (sig === 0) {
-        const err = new Error("operation not permitted");
+        const err = new Error("operation not permitted") as NodeJS.ErrnoException;
         err.code = "EPERM";
         throw err;
       }
-    });
-    const exitSpy = vi.spyOn(process, "exit").mockImplementation(() => {
+      return true;
+    }) as typeof process.kill);
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation((() => {
       throw new Error("process.exit called");
-    });
+    }) as () => never);
 
     expect(() => acquireLock("/tmp/test.pid")).toThrow("process.exit called");
     expect(exitSpy).toHaveBeenCalledWith(1);

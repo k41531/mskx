@@ -8,8 +8,10 @@ vi.mock("fs", () => ({
   },
 }));
 
-import fs from "fs";
-import projectManager from "../project-manager.js";
+import _fs from "fs";
+import projectManager from "../project-manager.ts";
+
+const fs = vi.mocked(_fs);
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -71,7 +73,7 @@ describe("ProjectManager", () => {
       fs.writeFileSync.mockReturnValue(undefined);
       projectManager.register("ch1", "app", "/app");
       expect(fs.writeFileSync).toHaveBeenCalledTimes(1);
-      const written = JSON.parse(fs.writeFileSync.mock.calls[0][1]);
+      const written = JSON.parse(fs.writeFileSync.mock.calls[0][1] as string);
       expect(written["ch1"]).toEqual({ name: "app", path: "/app", branch: "main" });
     });
   });

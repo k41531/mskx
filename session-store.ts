@@ -1,6 +1,7 @@
 import fs from "fs";
 import path from "path";
-import createLogger from "./utils/logger.js";
+import createLogger from "./utils/logger.ts";
+import type { Session, PersistedSession } from "./types.ts";
 
 const log = createLogger("session-store");
 
@@ -12,16 +13,13 @@ const STORE_PATH = path.join(DATA_DIR, "sessions.json");
 
 /**
  * ディスクからセッションマッピングを読み込む
- *
- * @param {number} timeoutMs - この時間を超えたアイドルセッションを除外（ms）
- * @returns {Map<string, {sessionId: string, lastActivity: number}>}
  */
-export function loadSessions(timeoutMs) {
+export function loadSessions(timeoutMs: number): Map<string, PersistedSession> {
   try {
     if (!fs.existsSync(STORE_PATH)) {
       return new Map();
     }
-    const raw = JSON.parse(fs.readFileSync(STORE_PATH, "utf-8"));
+    const raw: Record<string, PersistedSession> = JSON.parse(fs.readFileSync(STORE_PATH, "utf-8"));
     const now = Date.now();
     const entries = Object.entries(raw).filter(
       ([, v]) => v.sessionId && now - v.lastActivity <= timeoutMs
@@ -36,7 +34,7 @@ export function loadSessions(timeoutMs) {
     return new Map(entries);
   } catch (e) {
     log.warn("failed to load sessions, starting fresh", {
-      error: e.message,
+      error: (e as Error).message,
     });
     return new Map();
   }
@@ -44,16 +42,14 @@ export function loadSessions(timeoutMs) {
 
 /**
  * セッションマッピングをディスクに保存（アトミック書き込み）
- *
- * @param {Map<string, {sessionId: string|null, lastActivity: number}>} sessions
  */
-export function saveSessions(sessions) {
+export function saveSessions(sessions: Map<string, Session>): void {
   try {
     if (!fs.existsSync(DATA_DIR)) {
       fs.mkdirSync(DATA_DIR, { recursive: true });
     }
 
-    const data = {};
+    const data: Record<string, PersistedSession> = {};
     for (const [channelId, session] of sessions) {
       if (session.sessionId) {
         data[channelId] = {
@@ -67,6 +63,6 @@ export function saveSessions(sessions) {
     fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2));
     fs.renameSync(tmpPath, STORE_PATH);
   } catch (e) {
-    log.error("failed to save sessions", { error: e.message });
+    log.error("failed to save sessions", { error: (e as Error).message });
   }
 }

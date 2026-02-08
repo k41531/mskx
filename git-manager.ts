@@ -1,23 +1,24 @@
 import { execSync, execFileSync } from "child_process";
+import type { FileStatus, CommitResult } from "./types.ts";
 
 /**
  * Git操作をまとめたユーティリティ
  */
 
-const EXEC_OPTIONS = { encoding: "utf-8", timeout: 30000 };
+const EXEC_OPTIONS = { encoding: "utf-8" as const, timeout: 30000 };
 
-function exec(cmd, cwd) {
+function exec(cmd: string, cwd: string): string {
   return execSync(cmd, { ...EXEC_OPTIONS, cwd }).trim();
 }
 
-function execArgs(cmd, args, cwd) {
+function execArgs(cmd: string, args: string[], cwd: string): string {
   return execFileSync(cmd, args, { ...EXEC_OPTIONS, cwd }).trim();
 }
 
 /**
  * 指定ディレクトリがgitリポジトリかどうかを判定
  */
-export function isGitRepo(cwd) {
+export function isGitRepo(cwd: string): boolean {
   try {
     exec("git rev-parse --is-inside-work-tree", cwd);
     return true;
@@ -29,7 +30,7 @@ export function isGitRepo(cwd) {
 /**
  * 変更されたファイルの一覧を取得
  */
-export function getStatus(cwd) {
+export function getStatus(cwd: string): FileStatus[] {
   const status = exec("git status --porcelain", cwd);
   if (!status) return [];
 
@@ -42,7 +43,7 @@ export function getStatus(cwd) {
 /**
  * 変更のdiffを取得（表示用）
  */
-export function getDiff(cwd) {
+export function getDiff(cwd: string): string {
   // staged + unstaged の両方
   const diff = exec("git diff HEAD", cwd);
   if (!diff) {
@@ -61,7 +62,7 @@ export function getDiff(cwd) {
 /**
  * diffの統計情報を取得（短縮表示用）
  */
-export function getDiffStat(cwd) {
+export function getDiffStat(cwd: string): string {
   try {
     const stat = exec("git diff HEAD --stat", cwd);
     const untracked = exec(
@@ -83,7 +84,7 @@ export function getDiffStat(cwd) {
 /**
  * 変更をコミット & プッシュ
  */
-export function commitAndPush(cwd, message) {
+export function commitAndPush(cwd: string, message: string): CommitResult {
   exec("git add -A", cwd);
 
   // 変更があるか確認
@@ -102,7 +103,7 @@ export function commitAndPush(cwd, message) {
     return {
       success: true,
       pushed: false,
-      message: `コミット完了（プッシュ失敗: ${e.message}）`,
+      message: `コミット完了（プッシュ失敗: ${(e as Error).message}）`,
     };
   }
 }
@@ -110,14 +111,14 @@ export function commitAndPush(cwd, message) {
 /**
  * 現在のブランチ名を取得
  */
-export function getCurrentBranch(cwd) {
+export function getCurrentBranch(cwd: string): string {
   return exec("git rev-parse --abbrev-ref HEAD", cwd);
 }
 
 /**
  * 直近のコミットログを取得
  */
-export function getRecentLogs(cwd, count = 5) {
+export function getRecentLogs(cwd: string, count = 5): string {
   const safeCount = Math.max(1, Math.min(100, Math.floor(Number(count))));
   return execArgs(
     "git",
@@ -128,12 +129,8 @@ export function getRecentLogs(cwd, count = 5) {
 
 /**
  * ユーザーのプロンプトとdiff情報からコミットメッセージを生成する
- *
- * @param {string} prompt - ユーザーが送った指示
- * @param {string} diffStat - git diff --stat の出力
- * @returns {string} コミットメッセージ
  */
-export function generateCommitMessage(prompt, diffStat) {
+export function generateCommitMessage(prompt: string, diffStat: string): string {
   // プロンプトの先頭行を取得し、余計な空白を除去
   const firstLine = prompt.split("\n")[0].trim();
 
@@ -152,7 +149,7 @@ export function generateCommitMessage(prompt, diffStat) {
 /**
  * プロンプト内容からConventional Commit typeを推定
  */
-function detectCommitType(text) {
+function detectCommitType(text: string): string {
   const lower = text.toLowerCase();
 
   // 修正系
@@ -182,11 +179,8 @@ function detectCommitType(text) {
 
 /**
  * プロンプトの先頭行からコミットのサブジェクトを生成する
- * - 長すぎる場合は切り詰める
- * - 末尾の句読点を除去
  */
-function buildSubject(text, maxLength) {
-  // 「〜して」「〜を追加」などの命令文をそのまま使う
+function buildSubject(text: string, maxLength: number): string {
   let subject = text;
 
   // 末尾の句読点・記号を除去
@@ -202,7 +196,7 @@ function buildSubject(text, maxLength) {
 /**
  * 変更を取り消し（最後のコミットまで戻す）
  */
-export function discardChanges(cwd) {
+export function discardChanges(cwd: string): string {
   exec("git checkout -- .", cwd);
   exec("git clean -fd", cwd);
   return "変更を取り消しました";

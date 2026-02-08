@@ -5,12 +5,13 @@ import {
   ButtonStyle,
   codeBlock,
 } from "discord.js";
-import { DISCORD, COLORS, STREAMING } from "../config.js";
+import type { SendableChannels } from "discord.js";
+import { DISCORD, COLORS, STREAMING } from "../config.ts";
 
 /**
  * Discordのメッセージ文字数制限に合わせて分割送信
  */
-export async function sendLong(channel, text, prefix = "") {
+export async function sendLong(channel: SendableChannels, text: string, prefix = ""): Promise<void> {
   const MAX = DISCORD.MAX_MESSAGE_LENGTH;
   const fullText = prefix + text;
 
@@ -20,7 +21,7 @@ export async function sendLong(channel, text, prefix = "") {
   }
 
   // 分割して送信
-  const chunks = [];
+  const chunks: string[] = [];
   let remaining = text;
   while (remaining.length > 0) {
     chunks.push(remaining.substring(0, MAX));
@@ -36,7 +37,7 @@ export async function sendLong(channel, text, prefix = "") {
 /**
  * 確認ボタン付きメッセージを送信
  */
-export async function sendConfirmation(channel, summary, diffStat) {
+export async function sendConfirmation(channel: SendableChannels, summary: string, diffStat: string): Promise<void> {
   const embed = new EmbedBuilder()
     .setTitle("✅ 実行完了 — コミットしますか？")
     .setDescription(summary.substring(0, DISCORD.MAX_EMBED_DESCRIPTION))
@@ -47,7 +48,7 @@ export async function sendConfirmation(channel, summary, diffStat) {
     .setColor(COLORS.SUCCESS)
     .setTimestamp();
 
-  const row = new ActionRowBuilder().addComponents(
+  const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
     new ButtonBuilder()
       .setCustomId("commit_approve")
       .setLabel("✅ コミット & プッシュ")
@@ -70,7 +71,13 @@ export async function sendConfirmation(channel, summary, diffStat) {
  * Claudeの応答をバッファリングし、定期的にDiscordへ送信する
  */
 export class StreamingDisplay {
-  constructor(channel, flushIntervalMs = STREAMING.FLUSH_INTERVAL_MS) {
+  private channel: SendableChannels;
+  private buffer: string;
+  private finished: boolean;
+  private flushIntervalMs: number;
+  private timer: ReturnType<typeof setInterval>;
+
+  constructor(channel: SendableChannels, flushIntervalMs: number = STREAMING.FLUSH_INTERVAL_MS) {
     this.channel = channel;
     this.buffer = "";
     this.finished = false;
@@ -81,7 +88,7 @@ export class StreamingDisplay {
   /**
    * テキスト応答をバッファに追加
    */
-  addText(text) {
+  addText(text: string | null | undefined): void {
     if (!text || this.finished) return;
     this.buffer += text;
   }
@@ -89,7 +96,7 @@ export class StreamingDisplay {
   /**
    * ツール使用を即座に表示
    */
-  async addToolUse(summary) {
+  async addToolUse(summary: string): Promise<void> {
     if (this.finished) return;
     // バッファにテキストが溜まっていたら先にフラッシュ
     await this._flush();
@@ -102,7 +109,7 @@ export class StreamingDisplay {
   /**
    * バッファ内のテキストをDiscordに送信
    */
-  async _flush() {
+  private async _flush(): Promise<void> {
     if (!this.buffer) return;
     const text = this.buffer;
     this.buffer = "";
@@ -112,7 +119,7 @@ export class StreamingDisplay {
   /**
    * テキストを分割して送信
    */
-  async _sendChunked(text) {
+  private async _sendChunked(text: string): Promise<void> {
     const MAX = DISCORD.MAX_MESSAGE_LENGTH;
     if (text.length <= MAX) {
       await this.channel.send(codeBlock(text)).catch(() => {});
@@ -129,7 +136,7 @@ export class StreamingDisplay {
   /**
    * ストリーミング完了 — 残りバッファをフラッシュしてタイマー停止
    */
-  async finish() {
+  async finish(): Promise<void> {
     if (this.finished) return;
     this.finished = true;
     clearInterval(this.timer);

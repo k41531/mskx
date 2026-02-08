@@ -5,7 +5,10 @@ vi.mock("child_process", () => ({
   execFileSync: vi.fn(),
 }));
 
-import { execSync, execFileSync } from "child_process";
+import { execSync as _execSync, execFileSync as _execFileSync } from "child_process";
+
+const execSync = vi.mocked(_execSync);
+const execFileSync = vi.mocked(_execFileSync);
 import {
   isGitRepo,
   getStatus,
@@ -16,7 +19,7 @@ import {
   getRecentLogs,
   discardChanges,
   generateCommitMessage,
-} from "../git-manager.js";
+} from "../git-manager.ts";
 
 beforeEach(() => {
   vi.clearAllMocks();

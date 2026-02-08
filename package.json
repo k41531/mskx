@@ -5,11 +5,12 @@
   "type": "module",
   "main": "index.js",
   "scripts": {
-    "start": "node launcher.js",
-    "start:direct": "node index.js",
-    "dev": "node --watch index.js",
+    "start": "bun launcher.js",
+    "start:direct": "bun index.ts",
+    "dev": "bun --watch index.ts",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.2.34",
@@ -17,6 +18,8 @@
     "dotenv": "^16.4.7"
   },
   "devDependencies": {
+    "@types/bun": "^1.3.8",
+    "typescript": "^5.9.3",
     "vitest": "^4.0.18"
   }
 }

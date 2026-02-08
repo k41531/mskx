@@ -1,30 +1,30 @@
 import { describe, it, expect } from "vitest";
-import { getContextId, getProjectChannelId, buildThreadName } from "../../utils/context.js";
+import { getContextId, getProjectChannelId, buildThreadName } from "../../utils/context.ts";
 
-function createMockChannel(id, { isThread = false, parentId = null } = {}) {
+function createMockChannel(id: string, { isThread = false, parentId = null as string | null } = {}) {
   return { id, isThread: () => isThread, parentId };
 }
 
 describe("getContextId", () => {
   it("returns channel ID for a regular channel", () => {
-    const msg = { channel: createMockChannel("ch1") };
+    const msg = { channel: createMockChannel("ch1") } as any;
     expect(getContextId(msg)).toBe("ch1");
   });
 
   it("returns thread ID for a thread", () => {
-    const msg = { channel: createMockChannel("thread-1", { isThread: true, parentId: "ch1" }) };
+    const msg = { channel: createMockChannel("thread-1", { isThread: true, parentId: "ch1" }) } as any;
     expect(getContextId(msg)).toBe("thread-1");
   });
 });
 
 describe("getProjectChannelId", () => {
   it("returns channel ID for a regular channel", () => {
-    const msg = { channel: createMockChannel("ch1") };
+    const msg = { channel: createMockChannel("ch1") } as any;
     expect(getProjectChannelId(msg)).toBe("ch1");
   });
 
   it("returns parent channel ID for a thread", () => {
-    const msg = { channel: createMockChannel("thread-1", { isThread: true, parentId: "ch1" }) };
+    const msg = { channel: createMockChannel("thread-1", { isThread: true, parentId: "ch1" }) } as any;
     expect(getProjectChannelId(msg)).toBe("ch1");
   });
 });

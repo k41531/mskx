@@ -4,53 +4,58 @@ vi.mock("discord.js", () => ({
   codeBlock: vi.fn((text) => `\`\`\`\n${text}\n\`\`\``),
 }));
 
-vi.mock("../../claude-runner.js", () => ({
+vi.mock("../../claude-runner.ts", () => ({
   runClaude: vi.fn(),
   isRunning: vi.fn(),
 }));
 
-vi.mock("../../git-manager.js", () => ({
+vi.mock("../../git-manager.ts", () => ({
   isGitRepo: vi.fn(),
   getStatus: vi.fn(),
   getDiffStat: vi.fn(),
 }));
 
-vi.mock("../../project-manager.js", () => ({
+vi.mock("../../project-manager.ts", () => ({
   default: {
     get: vi.fn(),
   },
 }));
 
-vi.mock("../../utils/discord.js", () => {
+vi.mock("../../utils/discord.ts", () => {
   class MockStreamingDisplay {
+    static lastInstance: MockStreamingDisplay | null = null;
+    addText = vi.fn();
+    addToolUse = vi.fn().mockResolvedValue(undefined);
+    finish = vi.fn().mockResolvedValue(undefined);
     constructor() {
       MockStreamingDisplay.lastInstance = this;
-      this.addText = vi.fn();
-      this.addToolUse = vi.fn().mockResolvedValue(undefined);
-      this.finish = vi.fn().mockResolvedValue(undefined);
     }
   }
-  MockStreamingDisplay.lastInstance = null;
   return {
     sendConfirmation: vi.fn(),
     StreamingDisplay: MockStreamingDisplay,
   };
 });
 
-vi.mock("../../utils/context.js", async (importOriginal) => {
-  const actual = await importOriginal();
+vi.mock("../../utils/context.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../utils/context.ts")>();
   return {
     ...actual,
-    getProjectChannelId: vi.fn((msg) => msg.channel.isThread() ? msg.channel.parentId : msg.channel.id),
-    getContextId: vi.fn((msg) => msg.channel.id),
+    getProjectChannelId: vi.fn((msg: any) => msg.channel.isThread() ? msg.channel.parentId : msg.channel.id),
+    getContextId: vi.fn((msg: any) => msg.channel.id),
   };
 });
 
-import { handleClaudeRequest, getLastPrompt, clearLastPrompt } from "../../handlers/claude-request.js";
-import { runClaude, isRunning } from "../../claude-runner.js";
-import * as git from "../../git-manager.js";
-import projectManager from "../../project-manager.js";
-import { sendConfirmation, StreamingDisplay } from "../../utils/discord.js";
+import { handleClaudeRequest, getLastPrompt, clearLastPrompt } from "../../handlers/claude-request.ts";
+import { runClaude as _runClaude, isRunning as _isRunning } from "../../claude-runner.ts";
+import * as _git from "../../git-manager.ts";
+import _projectManager from "../../project-manager.ts";
+import { sendConfirmation, StreamingDisplay } from "../../utils/discord.ts";
+
+const runClaude = vi.mocked(_runClaude);
+const isRunning = vi.mocked(_isRunning);
+const git = vi.mocked(_git);
+const projectManager = vi.mocked(_projectManager);
 
 function createMockThread(threadId = "thread-1") {
   return {
@@ -96,7 +101,7 @@ describe("handleClaudeRequest", () => {
   it("replies with registration prompt when no project", async () => {
     projectManager.get.mockReturnValue(null);
     const msg = createMockMessage();
-    await handleClaudeRequest(msg);
+    await handleClaudeRequest(msg as any);
     expect(msg.reply).toHaveBeenCalledWith(expect.stringContaining("登録"));
   });
 
@@ -105,7 +110,7 @@ describe("handleClaudeRequest", () => {
     runClaude.mockResolvedValue({ success: true, output: "done" });
     git.isGitRepo.mockReturnValue(false);
     const msg = createMockMessage();
-    await handleClaudeRequest(msg);
+    await handleClaudeRequest(msg as any);
     expect(msg.startThread).toHaveBeenCalledWith(
       expect.objectContaining({ name: expect.any(String) })
     );
@@ -121,7 +126,7 @@ describe("handleClaudeRequest", () => {
     runClaude.mockResolvedValue({ success: true, output: "done" });
     git.isGitRepo.mockReturnValue(false);
     const msg = createMockThreadMessage("do something", "thread-1", "ch1");
-    await handleClaudeRequest(msg);
+    await handleClaudeRequest(msg as any);
     expect(msg.startThread).not.toHaveBeenCalled();
     expect(runClaude).toHaveBeenCalledWith("do something", "/app", expect.objectContaining({
       contextId: "thread-1",
@@ -133,7 +138,7 @@ describe("handleClaudeRequest", () => {
     projectManager.get.mockReturnValue({ name: "app", path: "/app" });
     isRunning.mockReturnValue(true);
     const msg = createMockMessage();
-    await handleClaudeRequest(msg);
+    await handleClaudeRequest(msg as any);
     expect(msg._thread.send).toHaveBeenCalledWith(expect.stringContaining("実行中"));
   });
 
@@ -142,12 +147,12 @@ describe("handleClaudeRequest", () => {
     runClaude.mockResolvedValue({ success: true, output: "result text" });
     git.isGitRepo.mockReturnValue(false);
     const msg = createMockMessage();
-    await handleClaudeRequest(msg);
+    await handleClaudeRequest(msg as any);
     expect(runClaude).toHaveBeenCalledWith("do something", "/app", expect.objectContaining({
       onProgress: expect.any(Function),
     }));
-    expect(StreamingDisplay.lastInstance).not.toBeNull();
-    expect(StreamingDisplay.lastInstance.finish).toHaveBeenCalled();
+    expect((StreamingDisplay as any).lastInstance).not.toBeNull();
+    expect((StreamingDisplay as any).lastInstance.finish).toHaveBeenCalled();
   });
 
   it("sends confirmation to thread when git changes exist", async () => {
@@ -157,7 +162,7 @@ describe("handleClaudeRequest", () => {
     git.getStatus.mockReturnValue([{ status: "M", file: "file.js" }]);
     git.getDiffStat.mockReturnValue("1 file changed");
     const msg = createMockMessage();
-    await handleClaudeRequest(msg);
+    await handleClaudeRequest(msg as any);
     expect(sendConfirmation).toHaveBeenCalledWith(msg._thread, expect.any(String), "1 file changed");
   });
 
@@ -167,7 +172,7 @@ describe("handleClaudeRequest", () => {
     git.isGitRepo.mockReturnValue(true);
     git.getStatus.mockReturnValue([]);
     const msg = createMockMessage();
-    await handleClaudeRequest(msg);
+    await handleClaudeRequest(msg as any);
     expect(msg._thread.send).toHaveBeenCalledWith(expect.stringContaining("変更はありません"));
   });
 
@@ -175,7 +180,7 @@ describe("handleClaudeRequest", () => {
     projectManager.get.mockReturnValue({ name: "app", path: "/app" });
     runClaude.mockResolvedValue({ success: false, output: "", error: "something broke" });
     const msg = createMockMessage();
-    await handleClaudeRequest(msg);
+    await handleClaudeRequest(msg as any);
     expect(msg.react).toHaveBeenCalledWith("❌");
     expect(msg._thread.send).toHaveBeenCalledWith(expect.stringContaining("エラー"));
   });
@@ -184,7 +189,7 @@ describe("handleClaudeRequest", () => {
     projectManager.get.mockReturnValue({ name: "app", path: "/app" });
     runClaude.mockRejectedValue(new Error("crash"));
     const msg = createMockMessage();
-    await handleClaudeRequest(msg);
+    await handleClaudeRequest(msg as any);
     expect(msg.react).toHaveBeenCalledWith("💥");
     expect(msg._thread.send).toHaveBeenCalledWith(expect.stringContaining("crash"));
   });
@@ -196,7 +201,7 @@ describe("handleClaudeRequest", () => {
     git.getStatus.mockReturnValue([{ status: "M", file: "file.js" }]);
     git.getDiffStat.mockReturnValue("1 file changed");
     const msg = createMockMessage("ログイン機能を追加して", "ch-test");
-    await handleClaudeRequest(msg);
+    await handleClaudeRequest(msg as any);
     expect(getLastPrompt(msg._thread.id)).toBe("ログイン機能を追加して");
   });
 
@@ -205,7 +210,7 @@ describe("handleClaudeRequest", () => {
     runClaude.mockResolvedValue({ success: true, output: "done" });
     git.isGitRepo.mockReturnValue(false);
     const msg = createMockMessage("テスト用プロンプト", "ch-clear");
-    await handleClaudeRequest(msg);
+    await handleClaudeRequest(msg as any);
     const threadId = msg._thread.id;
     expect(getLastPrompt(threadId)).toBe("テスト用プロンプト");
     clearLastPrompt(threadId);
@@ -216,7 +221,7 @@ describe("handleClaudeRequest", () => {
     projectManager.get.mockReturnValue({ name: "app", path: "/app" });
     const msg = createMockMessage();
     msg.startThread.mockRejectedValue(new Error("Missing Permissions"));
-    await handleClaudeRequest(msg);
+    await handleClaudeRequest(msg as any);
     expect(msg.reply).toHaveBeenCalledWith(expect.stringContaining("スレッドの作成に失敗"));
     expect(runClaude).not.toHaveBeenCalled();
   });
@@ -226,7 +231,7 @@ describe("handleClaudeRequest", () => {
     runClaude.mockResolvedValue({ success: true, output: "done" });
     git.isGitRepo.mockReturnValue(false);
     const msg = createMockMessage();
-    await handleClaudeRequest(msg);
+    await handleClaudeRequest(msg as any);
     expect(msg.react).toHaveBeenCalledWith("⏳");
     expect(msg.react).toHaveBeenCalledWith("✅");
     expect(msg.reactions.removeAll).toHaveBeenCalled();

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import createLogger from "../../utils/logger.js";
+import createLogger from "../../utils/logger.ts";
 
 beforeEach(() => {
   vi.restoreAllMocks();
@@ -11,7 +11,7 @@ describe("createLogger", () => {
     const log = createLogger("test-module");
     log.info("hello");
     expect(write).toHaveBeenCalledTimes(1);
-    const output = JSON.parse(write.mock.calls[0][0].trim());
+    const output = JSON.parse((write.mock.calls[0][0] as string).trim());
     expect(output.level).toBe("info");
     expect(output.module).toBe("test-module");
     expect(output.msg).toBe("hello");
@@ -25,7 +25,7 @@ describe("createLogger", () => {
     log.error("bad thing");
     expect(stderrWrite).toHaveBeenCalledTimes(1);
     expect(stdoutWrite).not.toHaveBeenCalled();
-    const output = JSON.parse(stderrWrite.mock.calls[0][0].trim());
+    const output = JSON.parse((stderrWrite.mock.calls[0][0] as string).trim());
     expect(output.level).toBe("error");
   });
 
@@ -33,7 +33,7 @@ describe("createLogger", () => {
     const write = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
     const log = createLogger("test");
     log.info("started", { cwd: "/project", prompt: "hello" });
-    const output = JSON.parse(write.mock.calls[0][0].trim());
+    const output = JSON.parse((write.mock.calls[0][0] as string).trim());
     expect(output.cwd).toBe("/project");
     expect(output.prompt).toBe("hello");
   });

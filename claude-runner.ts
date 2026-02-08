@@ -1,9 +1,11 @@
 import { query, createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod/v4";
-import { CLAUDE, SESSION, QUESTION } from "./config.js";
-import { askQuestion, cancelPendingQuestion } from "./question-bridge.js";
-import { loadSessions, saveSessions } from "./session-store.js";
-import createLogger from "./utils/logger.js";
+import type { SendableChannels } from "discord.js";
+import { CLAUDE, SESSION, QUESTION } from "./config.ts";
+import { askQuestion, cancelPendingQuestion } from "./question-bridge.ts";
+import { loadSessions, saveSessions } from "./session-store.ts";
+import createLogger from "./utils/logger.ts";
+import type { Session, RunClaudeOptions, RunClaudeResult, ProgressEvent } from "./types.ts";
 
 const log = createLogger("claude");
 
@@ -11,7 +13,7 @@ const log = createLogger("claude");
 // contextId = スレッド内ならスレッドID、チャンネル直下ならチャンネルID
 // 起動時にディスクから復元し、ランタイム専用フィールドを付与
 const persisted = loadSessions(SESSION.TIMEOUT_MS);
-const sessions = new Map();
+const sessions = new Map<string, Session>();
 for (const [contextId, data] of persisted) {
   sessions.set(contextId, {
     sessionId: data.sessionId,
@@ -63,8 +65,8 @@ setInterval(() => {
 /**
  * ツール使用の表示用詳細を生成
  */
-function formatToolDetail(toolName, input) {
-  let detail = input?.file_path || input?.pattern || input?.command || input?.url || "";
+function formatToolDetail(toolName: string, input: Record<string, unknown> | undefined): string {
+  let detail = (input?.file_path || input?.pattern || input?.command || input?.url || "") as string;
   if (detail) {
     if (detail.length > 100) {
       detail = detail.substring(0, 97) + "...";
@@ -76,18 +78,8 @@ function formatToolDetail(toolName, input) {
 
 /**
  * Claude Code SDK を使って指示を実行する
- *
- * @param {string} prompt - 指示内容
- * @param {string} cwd - プロジェクトディレクトリ
- * @param {object} options
- * @param {string} options.contextId - セッション管理用ID（スレッドID or チャンネルID）
- * @param {import('discord.js').TextBasedChannel} [options.channel] - 応答先チャンネル/スレッド（質問機能用）
- * @param {number} options.timeout - タイムアウト（ms、デフォルト10分）
- * @param {function} [options.onProgress] - ストリーミング進捗コールバック
- *   呼び出し形式: onProgress({ type: "assistant", text }) または onProgress({ type: "tool", summary })
- * @returns {Promise<{success: boolean, output: string, error?: string, costUsd?: number, numTurns?: number}>}
  */
-export async function runClaude(prompt, cwd, options = {}) {
+export async function runClaude(prompt: string, cwd: string, options: RunClaudeOptions = { contextId: "" }): Promise<RunClaudeResult> {
   const { contextId, channel, timeout = CLAUDE.TIMEOUT_MS, onProgress, _retried = false } = options;
 
   log.info("execution started", { cwd, prompt: prompt.substring(0, 80) });
@@ -115,12 +107,12 @@ export async function runClaude(prompt, cwd, options = {}) {
 
   // タイムアウト制御
   const timer = setTimeout(() => {
-    session.abortController?.abort();
+    session!.abortController?.abort();
   }, timeout);
 
   try {
     // Discord チャンネルがあれば ask_user ツール付き MCP サーバーを作成
-    let mcpServers;
+    let mcpServers: Record<string, unknown> | undefined;
     if (channel) {
       const discordMcp = createSdkMcpServer({
         name: "discord",
@@ -129,13 +121,13 @@ export async function runClaude(prompt, cwd, options = {}) {
             "ask_user",
             "Discordのユーザーに質問を送信し、回答を待つ。追加情報や確認が必要な場合に使用。",
             { question: z.string().describe("ユーザーへの質問内容") },
-            async ({ question }) => {
+            async ({ question }: { question: string }) => {
               try {
-                const answer = await askQuestion(channel, question);
-                return { content: [{ type: "text", text: answer }] };
+                const answer = await askQuestion(channel as SendableChannels & { id: string }, question);
+                return { content: [{ type: "text" as const, text: answer }] };
               } catch (err) {
                 return {
-                  content: [{ type: "text", text: `質問の送信に失敗: ${err.message}` }],
+                  content: [{ type: "text" as const, text: `質問の送信に失敗: ${(err as Error).message}` }],
                   isError: true,
                 };
               }
@@ -146,7 +138,7 @@ export async function runClaude(prompt, cwd, options = {}) {
       mcpServers = { discord: discordMcp };
     }
 
-    const queryOptions = {
+    const queryOptions: Record<string, unknown> = {
       allowedTools: ALLOWED_TOOLS,
       permissionMode: "bypassPermissions",
       allowDangerouslySkipPermissions: true,
@@ -179,22 +171,23 @@ export async function runClaude(prompt, cwd, options = {}) {
     let costUsd = 0;
     let numTurns = 0;
 
-    for await (const message of result) {
+    for await (const message of result as AsyncIterable<Record<string, unknown>>) {
       // セッションIDを取得
       if (message.type === "system" && message.subtype === "init") {
-        session.sessionId = message.session_id;
+        session.sessionId = message.session_id as string;
         saveSessions(sessions);
         log.info("session initialized", { sessionId: session.sessionId });
       }
 
       // ストリーミング: Claudeのテキスト応答 + ツール使用
       if (message.type === "assistant" && onProgress) {
-        const content = message.message?.content || [];
+        const msg = message.message as Record<string, unknown> | undefined;
+        const content = (msg?.content || []) as Array<Record<string, unknown>>;
 
         // ツール使用ブロックを検出して通知
         for (const block of content) {
           if (block.type === "tool_use") {
-            const detail = formatToolDetail(block.name, block.input);
+            const detail = formatToolDetail(block.name as string, block.input as Record<string, unknown>);
             await onProgress({ type: "tool", summary: detail });
           }
         }
@@ -202,7 +195,7 @@ export async function runClaude(prompt, cwd, options = {}) {
         // テキスト応答を通知
         const textParts = content
           .filter((block) => block.type === "text")
-          .map((block) => block.text);
+          .map((block) => block.text as string);
         const text = textParts.join("\n");
         if (text) {
           await onProgress({ type: "assistant", text });
@@ -211,27 +204,27 @@ export async function runClaude(prompt, cwd, options = {}) {
 
       // ストリーミング: ツール使用サマリー
       if (message.type === "tool_use_summary" && onProgress) {
-        await onProgress({ type: "tool", summary: message.summary });
+        await onProgress({ type: "tool", summary: message.summary as string });
       }
 
       // 最終結果
       if (message.type === "result") {
         if (session.sessionId !== message.session_id) {
-          session.sessionId = message.session_id;
+          session.sessionId = message.session_id as string;
           saveSessions(sessions);
         } else {
-          session.sessionId = message.session_id;
+          session.sessionId = message.session_id as string;
         }
-        costUsd = message.total_cost_usd || 0;
-        numTurns = message.num_turns || 0;
+        costUsd = (message.total_cost_usd as number) || 0;
+        numTurns = (message.num_turns as number) || 0;
 
         if (message.subtype === "success") {
-          output = message.result || output;
+          output = (message.result as string) || output;
         } else {
           return {
             success: false,
             output,
-            error: message.result || `Stopped: ${message.subtype}`,
+            error: (message.result as string) || `Stopped: ${message.subtype}`,
             costUsd,
             numTurns,
           };
@@ -241,13 +234,14 @@ export async function runClaude(prompt, cwd, options = {}) {
 
     return { success: true, output: output.trim(), costUsd, numTurns };
   } catch (e) {
+    const err = e as Error & { name: string };
     // Abort（ユーザー中断 or タイムアウト）
-    if (e.name === "AbortError" || e.message?.includes("aborted")) {
+    if (err.name === "AbortError" || err.message?.includes("aborted")) {
       return { success: false, output: "", error: "中断されました（ユーザー操作またはタイムアウト）" };
     }
 
     // セッションが見つからない場合（期限切れなど）→ リセットして1回リトライ
-    const msg = (e.message || "").toLowerCase();
+    const msg = (err.message || "").toLowerCase();
     if (!_retried && (msg.includes("no conversation found") || msg.includes("session not found"))) {
       log.warn("stale session, resetting and retrying", { contextId });
       session.sessionId = null;
@@ -258,8 +252,8 @@ export async function runClaude(prompt, cwd, options = {}) {
       return runClaude(prompt, cwd, { ...options, _retried: true });
     }
 
-    log.error("execution error", { error: e.message });
-    return { success: false, output: "", error: e.message };
+    log.error("execution error", { error: err.message });
+    return { success: false, output: "", error: err.message };
   } finally {
     clearTimeout(timer);
     session.running = false;
@@ -275,7 +269,7 @@ export async function runClaude(prompt, cwd, options = {}) {
 /**
  * 実行中のタスクを中断
  */
-export function abortProcess(contextId) {
+export function abortProcess(contextId: string): boolean {
   const session = sessions.get(contextId);
   if (session?.running && session.abortController) {
     session.abortController.abort();
@@ -287,7 +281,7 @@ export function abortProcess(contextId) {
 /**
  * セッションをリセット
  */
-export function resetSession(contextId) {
+export function resetSession(contextId: string): void {
   const session = sessions.get(contextId);
   if (session?.running) {
     session.abortController?.abort();
@@ -299,7 +293,7 @@ export function resetSession(contextId) {
 /**
  * セッション情報を取得
  */
-export function getSessionInfo(contextId) {
+export function getSessionInfo(contextId: string): { sessionId: string | null; running: boolean; lastActivity: string; idleMinutes: number } | null {
   const session = sessions.get(contextId);
   if (!session) return null;
   return {
@@ -313,7 +307,7 @@ export function getSessionInfo(contextId) {
 /**
  * 実行中かどうか
  */
-export function isRunning(contextId) {
+export function isRunning(contextId: string): boolean {
   const session = sessions.get(contextId);
   return session?.running || false;
 }
@@ -321,7 +315,7 @@ export function isRunning(contextId) {
 /**
  * 全セッションの実行中タスクを中断（グレースフルシャットダウン用）
  */
-export function abortAllSessions() {
+export function abortAllSessions(): void {
   for (const [contextId, session] of sessions) {
     if (session.running && session.abortController) {
       log.info("aborting session for shutdown", { contextId });
@@ -333,6 +327,6 @@ export function abortAllSessions() {
 /**
  * アクティブなセッション一覧を取得
  */
-export function getActiveSessions() {
+export function getActiveSessions(): IterableIterator<Session> {
   return sessions.values();
 }
