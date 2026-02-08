@@ -41,6 +41,7 @@ async function handleHelp(message) {
         value: [
           "`!reset` — セッションをリセット（会話履歴クリア）",
           "`!session` — 現在のセッション情報を表示",
+          "`!close` — スレッドを閉じる（アーカイブ+ロック）",
         ].join("\n"),
       }
     )
@@ -180,6 +181,18 @@ async function handleReset(message) {
   await message.reply("🔄 セッションをリセットしました。次のメッセージから新しい会話が始まります");
 }
 
+async function handleClose(message) {
+  const channel = message.channel;
+  if (!channel.isThread()) {
+    await message.reply("このコマンドはスレッド内でのみ使用できます");
+    return;
+  }
+  resetSession(getContextId(message));
+  await channel.send("🔒 スレッドを閉じました");
+  await channel.setLocked(true);
+  await channel.setArchived(true);
+}
+
 async function handleSession(message) {
   const info = getSessionInfo(getContextId(message));
   if (!info) {
@@ -213,4 +226,5 @@ export const COMMANDS = {
   "!abort": handleAbort,
   "!reset": handleReset,
   "!session": handleSession,
+  "!close": handleClose,
 };
