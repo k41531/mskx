@@ -27,6 +27,8 @@ export async function handleInteraction(interaction: Interaction): Promise<void>
 
   switch (interaction.customId) {
     case "commit_approve": {
+      // Haiku 呼び出しに時間がかかるため、先に deferUpdate で応答（3秒制限回避）
+      await interaction.deferUpdate();
       try {
         const diffStat = git.getDiffStat(project.path);
         const diff = git.getDiff(project.path);
@@ -36,7 +38,7 @@ export async function handleInteraction(interaction: Interaction): Promise<void>
         );
         const result = git.commitAndPush(project.path, commitMsg);
         const icon = result.success ? (result.pushed === false ? "⚠️" : "✅") : "⚠️";
-        await interaction.update({
+        await interaction.editReply({
           content: result.success
             ? `${icon} **コミット完了**\n${codeBlock(result.message)}`
             : `⚠️ ${result.message}`,
@@ -44,7 +46,7 @@ export async function handleInteraction(interaction: Interaction): Promise<void>
           components: [],
         });
       } catch (e) {
-        await interaction.update({
+        await interaction.editReply({
           content: `❌ コミット失敗: ${(e as Error).message}`,
           embeds: [],
           components: [],

@@ -44,6 +44,8 @@ function createMockInteraction(customId: string, userId = "111", channelId = "ch
     channel: { id: channelId, isThread: () => isThread, parentId },
     reply: vi.fn().mockResolvedValue({}),
     update: vi.fn().mockResolvedValue({}),
+    deferUpdate: vi.fn().mockResolvedValue({}),
+    editReply: vi.fn().mockResolvedValue({}),
   };
 }
 
@@ -82,7 +84,8 @@ describe("handleInteraction", () => {
       "1 file changed",
     );
     expect(git.commitAndPush).toHaveBeenCalledWith("/app", "feat: ログイン画面を追加");
-    expect(interaction.update).toHaveBeenCalledWith(
+    expect(interaction.deferUpdate).toHaveBeenCalled();
+    expect(interaction.editReply).toHaveBeenCalledWith(
       expect.objectContaining({ embeds: [], components: [] })
     );
   });
@@ -94,8 +97,8 @@ describe("handleInteraction", () => {
     git.commitAndPush.mockReturnValue({ success: true, pushed: false, message: "push failed" });
     const interaction = createMockInteraction("commit_approve");
     await handleInteraction(interaction as any);
-    const updateCall = interaction.update.mock.calls[0][0];
-    expect(updateCall.content).toContain("⚠️");
+    const editCall = interaction.editReply.mock.calls[0][0];
+    expect(editCall.content).toContain("⚠️");
   });
 
   it("commit_reject: discards and updates message", async () => {
