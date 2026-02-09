@@ -79,6 +79,7 @@ describe("COMMANDS", () => {
       "!help", "!register", "!unregister", "!projects",
       "!status", "!log", "!diff", "!commit",
       "!discard", "!abort", "!reset", "!session", "!close",
+      "!self", "!restart",
     ];
     expect(Object.keys(COMMANDS)).toEqual(expectedKeys);
   });

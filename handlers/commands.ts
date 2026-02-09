@@ -2,10 +2,10 @@ import { EmbedBuilder, codeBlock } from "discord.js";
 import type { Message } from "discord.js";
 import * as git from "../git-manager.ts";
 import projectManager from "../project-manager.ts";
-import { abortProcess, resetSession, getSessionInfo } from "../claude-runner.ts";
+import { abortProcess, resetSession, getSessionInfo, getActiveSessions } from "../claude-runner.ts";
 import { sendLong } from "../utils/discord.ts";
 import { getProjectChannelId, getContextId } from "../utils/context.ts";
-import { COLORS } from "../config.ts";
+import { COLORS, BOT_ROOT } from "../config.ts";
 import type { CommandHandler } from "../types.ts";
 
 async function handleHelp(message: Message): Promise<void> {
@@ -44,6 +44,13 @@ async function handleHelp(message: Message): Promise<void> {
           "`!reset` — セッションをリセット（会話履歴クリア）",
           "`!session` — 現在のセッション情報を表示",
           "`!close` — スレッドを閉じる（アーカイブ+ロック）",
+        ].join("\n"),
+      },
+      {
+        name: "🛠️ Bot管理",
+        value: [
+          "`!self` — Bot自身のディレクトリをプロジェクト登録",
+          "`!restart` — Botを再起動",
         ].join("\n"),
       }
     )
@@ -219,6 +226,45 @@ async function handleSession(message: Message): Promise<void> {
   await message.reply({ embeds: [embed] });
 }
 
+async function handleSelf(message: Message): Promise<void> {
+  const channelId = getProjectChannelId(message);
+
+  // 既に登録済みの場合はエラー
+  const existing = projectManager.get(channelId);
+  if (existing) {
+    await message.reply(
+      `❌ このチャンネルには既にプロジェクト **${existing.name}** が登録されています。\n先に \`!unregister\` で解除してください。`
+    );
+    return;
+  }
+
+  try {
+    const branch = git.getCurrentBranch(BOT_ROOT);
+    const project = projectManager.register(channelId, "discord-agent", BOT_ROOT, branch);
+    await message.reply(
+      `✅ Bot自身を登録しました\nプロジェクト: **${project.name}**\nパス: \`${project.path}\`\nブランチ: \`${branch}\`\n\n⚠️ コード変更後は \`!restart\` で再起動が必要になる場合があります`
+    );
+  } catch (e) {
+    await message.reply(`❌ 登録失敗: ${(e as Error).message}`);
+  }
+}
+
+async function handleRestart(message: Message): Promise<void> {
+  // 実行中タスクの確認
+  const activeSessions = [...getActiveSessions()];
+  const runningSessions = activeSessions.filter((s) => s.running);
+  if (runningSessions.length > 0) {
+    await message.reply(
+      `❌ 実行中のタスクが ${runningSessions.length} 件あります。すべて完了または \`!abort\` してから再起動してください。`
+    );
+    return;
+  }
+
+  await message.reply("🔄 Botを再起動します...");
+  // launcher.js がプロセス終了を検知して再起動する
+  process.kill(process.pid, "SIGTERM");
+}
+
 export const COMMANDS: Record<string, CommandHandler> = {
   "!help": handleHelp,
   "!register": handleRegister,
@@ -233,4 +279,6 @@ export const COMMANDS: Record<string, CommandHandler> = {
   "!reset": handleReset,
   "!session": handleSession,
   "!close": handleClose,
+  "!self": handleSelf,
+  "!restart": handleRestart,
 };

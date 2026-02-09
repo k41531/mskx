@@ -2,6 +2,10 @@
  * 設定値の一元管理
  */
 
+import path from "path";
+
+export const BOT_ROOT = path.dirname(new URL(import.meta.url).pathname);
+
 // Discord メッセージ制限
 export const DISCORD = {
   MAX_MESSAGE_LENGTH: 1900,
@@ -57,6 +61,12 @@ export const STREAMING = {
 export const COMMIT = {
   GENERATE_TIMEOUT_MS: 30_000 as number,
   MAX_DIFF_LENGTH: 8000 as number,
+} as const;
+
+// ログファイル
+export const LOG = {
+  DIR: path.join(BOT_ROOT, "data", "logs"),
+  MAX_RETENTION_DAYS: 7 as number,
 } as const;
 
 // グレースフルシャットダウン

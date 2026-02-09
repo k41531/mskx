@@ -1,7 +1,7 @@
 import { query, createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod/v4";
 import type { SendableChannels } from "discord.js";
-import { CLAUDE, SESSION, QUESTION } from "./config.ts";
+import { CLAUDE, SESSION, QUESTION, BOT_ROOT } from "./config.ts";
 import { askQuestion, cancelPendingQuestion } from "./question-bridge.ts";
 import { loadSessions, saveSessions } from "./session-store.ts";
 import createLogger from "./utils/logger.ts";
@@ -150,7 +150,19 @@ export async function runClaude(prompt: string, cwd: string, options: RunClaudeO
         systemPrompt: {
           type: "preset",
           preset: "claude_code",
-          append: "mcp__discord__ask_user ツールを使ってユーザーに質問できます。不明点や確認が必要な場合に使用してください。不要な質問は避けてください。",
+          append: [
+            "あなたはDiscord Bot経由で呼び出されています。ユーザーはDiscord上でメッセージを送って指示しています。",
+            "mcp__discord__ask_user ツールを使ってユーザーに質問できます。不明点や確認が必要な場合に使用してください。不要な質問は避けてください。",
+            ...(cwd === BOT_ROOT ? [
+              "",
+              "IMPORTANT: あなたは今、自分自身を呼び出しているDiscord Botのソースコードで作業しています。変更は !restart による再起動後に反映されます。",
+              "以下のファイルは絶対に変更しないでください:",
+              "- launcher.js（プロセス管理）",
+              "- index.js（launcher.js互換シム）",
+              "- .env（シークレット情報）",
+              "Botの動作ログは data/logs/bot-YYYY-MM-DD.log で確認できます。",
+            ] : []),
+          ].join("\n"),
         },
       }),
       env: {
