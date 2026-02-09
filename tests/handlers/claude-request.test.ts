@@ -46,7 +46,7 @@ vi.mock("../../utils/context.ts", async (importOriginal) => {
   };
 });
 
-import { handleClaudeRequest } from "../../handlers/claude-request.ts";
+import { handleClaudeRequest, executeClaudeTask } from "../../handlers/claude-request.ts";
 import { runClaude as _runClaude, isRunning as _isRunning } from "../../claude-runner.ts";
 import * as _git from "../../git-manager.ts";
 import _projectManager from "../../project-manager.ts";
@@ -212,5 +212,125 @@ describe("handleClaudeRequest", () => {
     expect(msg.react).toHaveBeenCalledWith("⏳");
     expect(msg.react).toHaveBeenCalledWith("✅");
     expect(msg.reactions.removeAll).toHaveBeenCalled();
+  });
+});
+
+describe("executeClaudeTask", () => {
+  function createMockChannel(id = "ch-1") {
+    return {
+      id,
+      send: vi.fn().mockResolvedValue({}),
+      isThread: () => false,
+      parentId: null,
+    };
+  }
+
+  const project = { name: "app", path: "/app" };
+
+  it("runs claude and sends result to channel", async () => {
+    runClaude.mockResolvedValue({ success: true, output: "done" });
+    git.isGitRepo.mockReturnValue(false);
+    const channel = createMockChannel();
+    await executeClaudeTask({
+      prompt: "do something",
+      project,
+      contextId: "ctx-1",
+      channel: channel as any,
+      messageId: "msg-1",
+      channelId: "ch-1",
+    });
+    expect(runClaude).toHaveBeenCalledWith("do something", "/app", expect.objectContaining({
+      contextId: "ctx-1",
+      channel,
+    }));
+    expect((StreamingDisplay as any).lastInstance.finish).toHaveBeenCalled();
+  });
+
+  it("updates reactions on originalMessage when provided", async () => {
+    runClaude.mockResolvedValue({ success: true, output: "done" });
+    git.isGitRepo.mockReturnValue(false);
+    const channel = createMockChannel();
+    const originalMessage = {
+      react: vi.fn().mockResolvedValue({}),
+      reactions: { removeAll: vi.fn().mockResolvedValue({}) },
+    };
+    await executeClaudeTask({
+      prompt: "do something",
+      project,
+      contextId: "ctx-1",
+      channel: channel as any,
+      originalMessage: originalMessage as any,
+      messageId: "msg-1",
+      channelId: "ch-1",
+    });
+    expect(originalMessage.reactions.removeAll).toHaveBeenCalled();
+    expect(originalMessage.react).toHaveBeenCalledWith("✅");
+  });
+
+  it("skips reactions when originalMessage is not provided", async () => {
+    runClaude.mockResolvedValue({ success: false, output: "", error: "fail" });
+    const channel = createMockChannel();
+    await executeClaudeTask({
+      prompt: "do something",
+      project,
+      contextId: "ctx-1",
+      channel: channel as any,
+      messageId: "msg-1",
+      channelId: "ch-1",
+    });
+    expect(channel.send).toHaveBeenCalledWith(expect.stringContaining("エラー"));
+    // No crash — reactions skipped gracefully
+  });
+
+  it("sends git confirmation when changes exist", async () => {
+    runClaude.mockResolvedValue({ success: true, output: "created file" });
+    git.isGitRepo.mockReturnValue(true);
+    git.getStatus.mockReturnValue([{ status: "M", file: "file.js" }]);
+    git.getDiffStat.mockReturnValue("1 file changed");
+    const channel = createMockChannel();
+    await executeClaudeTask({
+      prompt: "do something",
+      project,
+      contextId: "ctx-1",
+      channel: channel as any,
+      messageId: "msg-1",
+      channelId: "ch-1",
+    });
+    expect(sendConfirmation).toHaveBeenCalledWith(channel, expect.any(String), "1 file changed");
+  });
+
+  it("handles crash error and sends message to channel", async () => {
+    runClaude.mockRejectedValue(new Error("unexpected crash"));
+    const channel = createMockChannel();
+    await executeClaudeTask({
+      prompt: "do something",
+      project,
+      contextId: "ctx-1",
+      channel: channel as any,
+      messageId: "msg-1",
+      channelId: "ch-1",
+    });
+    expect(channel.send).toHaveBeenCalledWith(expect.stringContaining("unexpected crash"));
+    expect((StreamingDisplay as any).lastInstance.finish).toHaveBeenCalled();
+  });
+
+  it("handles crash error with originalMessage reactions", async () => {
+    runClaude.mockRejectedValue(new Error("crash"));
+    const channel = createMockChannel();
+    const originalMessage = {
+      react: vi.fn().mockResolvedValue({}),
+      reactions: { removeAll: vi.fn().mockResolvedValue({}) },
+    };
+    await executeClaudeTask({
+      prompt: "do something",
+      project,
+      contextId: "ctx-1",
+      channel: channel as any,
+      originalMessage: originalMessage as any,
+      messageId: "msg-1",
+      channelId: "ch-1",
+    });
+    expect(originalMessage.react).toHaveBeenCalledWith("💥");
+    expect(channel.send).toHaveBeenCalledWith(expect.stringContaining("crash"));
   });
 });

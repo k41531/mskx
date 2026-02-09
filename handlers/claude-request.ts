@@ -1,14 +1,98 @@
 import { codeBlock } from "discord.js";
-import type { Message } from "discord.js";
+import type { Message, SendableChannels } from "discord.js";
 import { runClaude, isRunning } from "../claude-runner.ts";
 import * as git from "../git-manager.ts";
 import projectManager from "../project-manager.ts";
 import { sendConfirmation, StreamingDisplay } from "../utils/discord.ts";
-import { getProjectChannelId, getContextId, buildThreadName } from "../utils/context.ts";
+import { getProjectChannelId, buildThreadName } from "../utils/context.ts";
 import { CLAUDE, DISCORD, THREAD } from "../config.ts";
+import type { Project } from "../types.ts";
 import createLogger from "../utils/logger.ts";
 
 const log = createLogger("claude-request");
+
+// ============================================================
+// 共通実行ロジック
+// ============================================================
+
+export interface ExecuteClaudeTaskParams {
+  prompt: string;
+  project: Project;
+  contextId: string;
+  channel: SendableChannels;
+  /** リアクション更新用の元メッセージ（なければリアクション操作をスキップ） */
+  originalMessage?: Message;
+  messageId: string;
+  channelId: string;
+}
+
+/**
+ * Claude Code タスクの実行共通処理
+ * 通常リクエストとクラッシュ復旧の両方から呼ばれる
+ */
+export async function executeClaudeTask(params: ExecuteClaudeTaskParams): Promise<void> {
+  const { prompt, project, contextId, channel, originalMessage, messageId, channelId } = params;
+
+  const streaming = new StreamingDisplay(channel);
+
+  try {
+    log.info("execution started", { project: project.name, path: project.path, contextId });
+    const result = await runClaude(prompt, project.path, {
+      timeout: CLAUDE.TIMEOUT_MS,
+      contextId,
+      channel,
+      messageId,
+      channelId,
+      onProgress: async (event) => {
+        if (event.type === "assistant") {
+          streaming.addText(event.text);
+        } else if (event.type === "tool") {
+          await streaming.addToolUse(event.summary!);
+        }
+      },
+    });
+
+    await streaming.finish();
+
+    log.info("execution completed", { success: result.success, outputLength: result.output?.length || 0, costUsd: result.costUsd || 0, numTurns: result.numTurns || 0 });
+    if (result.error) log.warn("execution error", { error: result.error.substring(0, DISCORD.MAX_LOG_DISPLAY) });
+
+    // 完了リアクション
+    if (originalMessage) {
+      await originalMessage.reactions.removeAll().catch(() => {});
+      await originalMessage.react(result.success ? "✅" : "❌");
+    }
+
+    if (!result.success && result.error) {
+      await channel.send(`❌ **エラー**\n${codeBlock(result.error.substring(0, DISCORD.MAX_ERROR_DISPLAY))}`);
+      return;
+    }
+
+    // 変更があればコミット確認（gitリポジトリの場合のみ）
+    if (git.isGitRepo(project.path)) {
+      const files = git.getStatus(project.path);
+      if (files.length > 0) {
+        const diffStat = git.getDiffStat(project.path);
+        const summary =
+          result.output.substring(0, DISCORD.MAX_SUMMARY_DISPLAY) || "Claude Code による変更";
+        await sendConfirmation(channel, summary, diffStat);
+      } else {
+        await channel.send("ℹ️ ファイルの変更はありませんでした");
+      }
+    }
+  } catch (e) {
+    await streaming.finish();
+    if (originalMessage) {
+      await originalMessage.reactions.removeAll().catch(() => {});
+      await originalMessage.react("💥");
+    }
+    await channel.send(`💥 予期しないエラー: ${(e as Error).message}`);
+  }
+}
+
+// ============================================================
+// Discord メッセージからの Claude リクエスト
+// ============================================================
 
 /**
  * スレッドを解決する（チャンネルなら新規作成、スレッドならそのまま返す）
@@ -54,55 +138,13 @@ export async function handleClaudeRequest(message: Message): Promise<void> {
   // 実行中リアクション
   await message.react("⏳");
 
-  const streaming = new StreamingDisplay(thread);
-
-  try {
-    log.info("execution started", { project: project.name, path: project.path, contextId });
-    const result = await runClaude(message.content, project.path, {
-      timeout: CLAUDE.TIMEOUT_MS,
-      contextId,
-      channel: thread,
-      messageId: message.id,
-      channelId: thread.id,
-      onProgress: async (event) => {
-        if (event.type === "assistant") {
-          streaming.addText(event.text);
-        } else if (event.type === "tool") {
-          await streaming.addToolUse(event.summary!);
-        }
-      },
-    });
-
-    await streaming.finish();
-
-    log.info("execution completed", { success: result.success, outputLength: result.output?.length || 0, costUsd: result.costUsd || 0, numTurns: result.numTurns || 0 });
-    if (result.error) log.warn("execution error", { error: result.error.substring(0, DISCORD.MAX_LOG_DISPLAY) });
-
-    // 完了リアクション
-    await message.reactions.removeAll().catch(() => {});
-    await message.react(result.success ? "✅" : "❌");
-
-    if (!result.success && result.error) {
-      await thread.send(`❌ **エラー**\n${codeBlock(result.error.substring(0, DISCORD.MAX_ERROR_DISPLAY))}`);
-      return;
-    }
-
-    // 変更があればコミット確認（gitリポジトリの場合のみ）
-    if (git.isGitRepo(project.path)) {
-      const files = git.getStatus(project.path);
-      if (files.length > 0) {
-        const diffStat = git.getDiffStat(project.path);
-        const summary =
-          result.output.substring(0, DISCORD.MAX_SUMMARY_DISPLAY) || "Claude Code による変更";
-        await sendConfirmation(thread, summary, diffStat);
-      } else {
-        await thread.send("ℹ️ ファイルの変更はありませんでした");
-      }
-    }
-  } catch (e) {
-    await streaming.finish();
-    await message.reactions.removeAll().catch(() => {});
-    await message.react("💥");
-    await thread.send(`💥 予期しないエラー: ${(e as Error).message}`);
-  }
+  await executeClaudeTask({
+    prompt: message.content,
+    project,
+    contextId,
+    channel: thread,
+    originalMessage: message,
+    messageId: message.id,
+    channelId: thread.id,
+  });
 }

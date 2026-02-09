@@ -2,16 +2,13 @@ import "dotenv/config";
 import { Client, GatewayIntentBits } from "discord.js";
 import { COMMANDS } from "./handlers/commands.ts";
 import { handleInteraction } from "./handlers/interactions.ts";
-import { handleClaudeRequest } from "./handlers/claude-request.ts";
+import { handleClaudeRequest, executeClaudeTask } from "./handlers/claude-request.ts";
 import { isAllowed, getAllowedUsers } from "./utils/permissions.ts";
-import { abortAllSessions, abortProcess, getActiveSessions, getInterruptedSessions, restoredSessionCount, runClaude } from "./claude-runner.ts";
+import { abortAllSessions, abortProcess, getActiveSessions, getInterruptedSessions, restoredSessionCount } from "./claude-runner.ts";
 import { hasPendingQuestion, handleReply, cancelAllPendingQuestions } from "./question-bridge.ts";
 import { getContextId } from "./utils/context.ts";
 import projectManager from "./project-manager.ts";
-import { SHUTDOWN, NOTIFY, CLAUDE, DISCORD, THREAD } from "./config.ts";
-import { codeBlock } from "discord.js";
-import { sendConfirmation, StreamingDisplay } from "./utils/discord.ts";
-import * as git from "./git-manager.ts";
+import { SHUTDOWN, NOTIFY } from "./config.ts";
 import { acquireLock, releaseLock } from "./utils/pid-lock.ts";
 import createLogger from "./utils/logger.ts";
 
@@ -159,46 +156,15 @@ client.once("ready", async () => {
 
         await channel.send("🔄 中断されたタスクを再開しています...");
 
-        const streaming = new StreamingDisplay(channel);
-        const result = await runClaude(task.prompt, project.path, {
-          timeout: CLAUDE.TIMEOUT_MS,
+        await executeClaudeTask({
+          prompt: task.prompt,
+          project,
           contextId,
           channel,
+          originalMessage,
           messageId: task.messageId,
           channelId: task.channelId,
-          onProgress: async (event) => {
-            if (event.type === "assistant") {
-              streaming.addText(event.text);
-            } else if (event.type === "tool") {
-              await streaming.addToolUse(event.summary!);
-            }
-          },
         });
-
-        await streaming.finish();
-
-        // リアクション更新
-        if (originalMessage) {
-          await originalMessage.reactions.removeAll().catch(() => {});
-          await originalMessage.react(result.success ? "✅" : "❌");
-        }
-
-        if (!result.success && result.error) {
-          await channel.send(`❌ **エラー**\n${codeBlock(result.error.substring(0, DISCORD.MAX_ERROR_DISPLAY))}`);
-          return;
-        }
-
-        // 変更があればコミット確認
-        if (git.isGitRepo(project.path)) {
-          const files = git.getStatus(project.path);
-          if (files.length > 0) {
-            const diffStat = git.getDiffStat(project.path);
-            const summary = result.output.substring(0, DISCORD.MAX_SUMMARY_DISPLAY) || "Claude Code による変更";
-            await sendConfirmation(channel, summary, diffStat);
-          } else {
-            await channel.send("ℹ️ ファイルの変更はありませんでした");
-          }
-        }
       } catch (e) {
         log.error("failed to resume interrupted task", { contextId, error: (e as Error).message });
       }
