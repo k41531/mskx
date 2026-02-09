@@ -155,25 +155,40 @@ describe("handleClaudeRequest", () => {
     expect((StreamingDisplay as any).lastInstance.finish).toHaveBeenCalled();
   });
 
-  it("sends confirmation to thread when git changes exist", async () => {
+  it("sends confirmation to thread when git changes are new in this task", async () => {
     projectManager.get.mockReturnValue({ name: "app", path: "/app" });
     runClaude.mockResolvedValue({ success: true, output: "created file" });
     git.isGitRepo.mockReturnValue(true);
-    git.getStatus.mockReturnValue([{ status: "M", file: "file.js" }]);
+    // before: no changes, after: changes exist
+    git.getStatus
+      .mockReturnValueOnce([])
+      .mockReturnValueOnce([{ status: "M", file: "file.js" }]);
     git.getDiffStat.mockReturnValue("1 file changed");
     const msg = createMockMessage();
     await handleClaudeRequest(msg as any);
     expect(sendConfirmation).toHaveBeenCalledWith(msg._thread, expect.any(String), "1 file changed");
   });
 
-  it("sends no changes message to thread", async () => {
+  it("skips confirmation when no new changes in this task", async () => {
+    projectManager.get.mockReturnValue({ name: "app", path: "/app" });
+    runClaude.mockResolvedValue({ success: true, output: "no changes" });
+    git.isGitRepo.mockReturnValue(true);
+    // before and after are the same (pre-existing changes)
+    git.getStatus.mockReturnValue([{ status: "M", file: "old.js" }]);
+    const msg = createMockMessage();
+    await handleClaudeRequest(msg as any);
+    expect(sendConfirmation).not.toHaveBeenCalled();
+    expect(msg._thread.send).not.toHaveBeenCalledWith(expect.stringContaining("変更はありません"));
+  });
+
+  it("skips confirmation when no changes at all", async () => {
     projectManager.get.mockReturnValue({ name: "app", path: "/app" });
     runClaude.mockResolvedValue({ success: true, output: "no changes" });
     git.isGitRepo.mockReturnValue(true);
     git.getStatus.mockReturnValue([]);
     const msg = createMockMessage();
     await handleClaudeRequest(msg as any);
-    expect(msg._thread.send).toHaveBeenCalledWith(expect.stringContaining("変更はありません"));
+    expect(sendConfirmation).not.toHaveBeenCalled();
   });
 
   it("sends error to thread", async () => {
@@ -282,10 +297,13 @@ describe("executeClaudeTask", () => {
     // No crash — reactions skipped gracefully
   });
 
-  it("sends git confirmation when changes exist", async () => {
+  it("sends git confirmation when new changes exist in this task", async () => {
     runClaude.mockResolvedValue({ success: true, output: "created file" });
     git.isGitRepo.mockReturnValue(true);
-    git.getStatus.mockReturnValue([{ status: "M", file: "file.js" }]);
+    // before: no changes, after: changes exist
+    git.getStatus
+      .mockReturnValueOnce([])
+      .mockReturnValueOnce([{ status: "M", file: "file.js" }]);
     git.getDiffStat.mockReturnValue("1 file changed");
     const channel = createMockChannel();
     await executeClaudeTask({
@@ -297,6 +315,23 @@ describe("executeClaudeTask", () => {
       channelId: "ch-1",
     });
     expect(sendConfirmation).toHaveBeenCalledWith(channel, expect.any(String), "1 file changed");
+  });
+
+  it("skips confirmation when changes are pre-existing", async () => {
+    runClaude.mockResolvedValue({ success: true, output: "just answered" });
+    git.isGitRepo.mockReturnValue(true);
+    // before and after are the same
+    git.getStatus.mockReturnValue([{ status: "M", file: "old.js" }]);
+    const channel = createMockChannel();
+    await executeClaudeTask({
+      prompt: "what is this?",
+      project,
+      contextId: "ctx-1",
+      channel: channel as any,
+      messageId: "msg-1",
+      channelId: "ch-1",
+    });
+    expect(sendConfirmation).not.toHaveBeenCalled();
   });
 
   it("handles crash error and sends message to channel", async () => {

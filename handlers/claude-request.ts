@@ -6,7 +6,7 @@ import projectManager from "../project-manager.ts";
 import { sendConfirmation, StreamingDisplay } from "../utils/discord.ts";
 import { getProjectChannelId, buildThreadName } from "../utils/context.ts";
 import { CLAUDE, DISCORD, THREAD } from "../config.ts";
-import type { Project } from "../types.ts";
+import type { Project, FileStatus } from "../types.ts";
 import createLogger from "../utils/logger.ts";
 
 const log = createLogger("claude-request");
@@ -34,6 +34,9 @@ export async function executeClaudeTask(params: ExecuteClaudeTaskParams): Promis
   const { prompt, project, contextId, channel, originalMessage, messageId, channelId } = params;
 
   const streaming = new StreamingDisplay(channel);
+
+  // タスク実行前のgit statusスナップショット（コミット確認の判定用）
+  const statusBefore = git.isGitRepo(project.path) ? git.getStatus(project.path) : [];
 
   try {
     log.info("execution started", { project: project.name, path: project.path, contextId });
@@ -68,16 +71,15 @@ export async function executeClaudeTask(params: ExecuteClaudeTaskParams): Promis
       return;
     }
 
-    // 変更があればコミット確認（gitリポジトリの場合のみ）
+    // このタスクで新たに変更が発生した場合のみコミット確認
     if (git.isGitRepo(project.path)) {
-      const files = git.getStatus(project.path);
-      if (files.length > 0) {
+      const filesAfter = git.getStatus(project.path);
+      const hasNewChanges = filesAfter.length > 0 && !isSameStatus(statusBefore, filesAfter);
+      if (hasNewChanges) {
         const diffStat = git.getDiffStat(project.path);
         const summary =
           result.output.substring(0, DISCORD.MAX_SUMMARY_DISPLAY) || "Claude Code による変更";
         await sendConfirmation(channel, summary, diffStat);
-      } else {
-        await channel.send("ℹ️ ファイルの変更はありませんでした");
       }
     }
   } catch (e) {
@@ -105,6 +107,16 @@ async function resolveThread(message: Message) {
     name: buildThreadName(message.content),
     autoArchiveDuration: THREAD.AUTO_ARCHIVE_DURATION,
   });
+}
+
+/**
+ * 2つのFileStatus配列が同一かどうかを判定
+ */
+function isSameStatus(a: FileStatus[], b: FileStatus[]): boolean {
+  if (a.length !== b.length) return false;
+  const serialize = (files: FileStatus[]) =>
+    files.map((f) => `${f.status}:${f.file}`).sort().join("\n");
+  return serialize(a) === serialize(b);
 }
 
 export async function handleClaudeRequest(message: Message): Promise<void> {
