@@ -27,9 +27,17 @@ vi.mock("discord.js", () => {
 
 import { sendLong, sendConfirmation, StreamingDisplay } from "../../utils/discord.ts";
 
-function createMockChannel() {
+function createMockMessage() {
   return {
-    send: vi.fn().mockResolvedValue({}),
+    edit: vi.fn().mockImplementation(function(this: any) { return Promise.resolve(this); }),
+  } as any;
+}
+
+function createMockChannel() {
+  const msg = createMockMessage();
+  return {
+    send: vi.fn().mockResolvedValue(msg),
+    _msg: msg,
   } as any;
 }
 
@@ -89,7 +97,7 @@ describe("StreamingDisplay", () => {
     vi.useRealTimers();
   });
 
-  it("buffers text and flushes on interval", async () => {
+  it("buffers text and sends on first flush", async () => {
     const channel = createMockChannel();
     const streaming = new StreamingDisplay(channel, 1000);
     streaming.addText("hello ");
@@ -103,16 +111,52 @@ describe("StreamingDisplay", () => {
     await streaming.finish();
   });
 
-  it("sends tool use immediately after flushing buffer", async () => {
+  it("edits existing message on subsequent flushes instead of sending new one", async () => {
+    const channel = createMockChannel();
+    const streaming = new StreamingDisplay(channel, 1000);
+
+    streaming.addText("first");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(channel.send).toHaveBeenCalledTimes(1);
+
+    streaming.addText(" second");
+    await vi.advanceTimersByTimeAsync(1000);
+    // edit, not a second send
+    expect(channel.send).toHaveBeenCalledTimes(1);
+    expect(channel._msg.edit).toHaveBeenCalled();
+    const lastEditCall = channel._msg.edit.mock.calls.at(-1)![0];
+    expect(lastEditCall).toContain("first second");
+
+    await streaming.finish();
+  });
+
+  it("appends tool use to the same message", async () => {
     const channel = createMockChannel();
     const streaming = new StreamingDisplay(channel, 2000);
     streaming.addText("some text");
     await streaming.addToolUse("🔧 Read src/index.js");
 
-    // Buffer should have been flushed first, then tool use sent
-    expect(channel.send).toHaveBeenCalledTimes(2);
-    expect(channel.send.mock.calls[0][0]).toContain("some text");
-    expect(channel.send.mock.calls[1][0]).toBe("🔧 Read src/index.js");
+    // 1つのメッセージにテキストとツール行が統合される
+    expect(channel.send).toHaveBeenCalledTimes(1);
+    const content = channel.send.mock.calls[0][0];
+    expect(content).toContain("some text");
+    expect(content).toContain("---");
+    expect(content).toContain("🔧 Read src/index.js");
+
+    await streaming.finish();
+  });
+
+  it("accumulates multiple tool uses in the same message", async () => {
+    const channel = createMockChannel();
+    const streaming = new StreamingDisplay(channel, 2000);
+    streaming.addText("working");
+    await streaming.addToolUse("🔧 Read a.ts");
+    await streaming.addToolUse("🔧 Edit b.ts");
+
+    const lastCall = channel._msg.edit.mock.calls.at(-1)?.[0]
+      || channel.send.mock.calls.at(-1)![0];
+    expect(lastCall).toContain("🔧 Read a.ts");
+    expect(lastCall).toContain("🔧 Edit b.ts");
 
     await streaming.finish();
   });
@@ -132,13 +176,34 @@ describe("StreamingDisplay", () => {
     expect(channel.send).toHaveBeenCalledTimes(1);
   });
 
-  it("splits long text into multiple messages", async () => {
+  it("creates new message when content exceeds limit", async () => {
     const channel = createMockChannel();
     const streaming = new StreamingDisplay(channel, 1000);
+    // 1900 - 8 (codeBlock overhead) = 1892 per chunk
     streaming.addText("x".repeat(4000));
     await streaming.finish();
 
+    // チャンク分割で複数メッセージ
     expect(channel.send.mock.calls.length).toBeGreaterThan(1);
+  });
+
+  it("falls back to send when edit fails", async () => {
+    const channel = createMockChannel();
+    const streaming = new StreamingDisplay(channel, 1000);
+
+    streaming.addText("first");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(channel.send).toHaveBeenCalledTimes(1);
+
+    // edit が失敗するようにする
+    channel._msg.edit.mockRejectedValueOnce(new Error("Unknown Message"));
+
+    streaming.addText(" second");
+    await vi.advanceTimersByTimeAsync(1000);
+    // edit 失敗 → send にフォールバック
+    expect(channel.send).toHaveBeenCalledTimes(2);
+
+    await streaming.finish();
   });
 
   it("does nothing when buffer is empty", async () => {
