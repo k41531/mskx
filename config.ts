@@ -53,6 +53,12 @@ export const STREAMING = {
   FLUSH_INTERVAL_MS: 2000, // バッファのフラッシュ間隔
 } as const;
 
+// コミットメッセージ生成（Haiku）
+export const COMMIT = {
+  GENERATE_TIMEOUT_MS: 30_000 as number,
+  MAX_DIFF_LENGTH: 8000 as number,
+} as const;
+
 // グレースフルシャットダウン
 export const SHUTDOWN = {
   WAIT_TIMEOUT_MS: 5000,

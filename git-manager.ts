@@ -1,4 +1,6 @@
 import { execSync, execFileSync } from "child_process";
+import { query } from "@anthropic-ai/claude-agent-sdk";
+import { COMMIT } from "./config.ts";
 import type { FileStatus, CommitResult } from "./types.ts";
 
 /**
@@ -128,69 +130,116 @@ export function getRecentLogs(cwd: string, count = 5): string {
 }
 
 /**
- * ユーザーのプロンプトとdiff情報からコミットメッセージを生成する
+ * diffとdiffStat情報からClaude Haikuでコミットメッセージを生成する
+ * エラー時はdiffStatベースのフォールバックを使用
  */
-export function generateCommitMessage(prompt: string, diffStat: string): string {
-  // プロンプトの先頭行を取得し、余計な空白を除去
-  const firstLine = prompt.split("\n")[0].trim();
+export async function generateCommitMessage(diff: string, diffStat: string): Promise<string> {
+  try {
+    // diff が大きすぎる場合は切り詰め
+    const truncatedDiff = diff.length > COMMIT.MAX_DIFF_LENGTH
+      ? diff.substring(0, COMMIT.MAX_DIFF_LENGTH) + "\n... (truncated)"
+      : diff;
 
-  // コミットの種類を推定
-  const type = detectCommitType(firstLine);
+    const result = query({
+      prompt: `以下のgit diffからConventional Commits形式のコミットメッセージを1つだけ生成してください。
 
-  // サブジェクト: プロンプトから簡潔に生成（72文字以内）
-  const subject = buildSubject(firstLine, 72 - type.length - 2); // "type: " の分を引く
+## ルール
+- 形式: \`type: 簡潔な説明\`（1行目）
+- type: feat, fix, refactor, test, docs, style, chore, perf から選択
+- 説明は日本語で、72文字以内
+- 1行目のみ出力（bodyは不要）
+- コードブロックやマークダウン記法は使わない
 
-  // ボディ: diffStatを付与
-  const body = diffStat ? `\n\n${diffStat.substring(0, 500)}` : "";
+## diff stat
+${diffStat}
 
-  return `${type}: ${subject}${body}`;
+## diff
+${truncatedDiff}`,
+      options: {
+        model: "claude-haiku-4-5-20251001",
+        maxTurns: 1,
+        systemPrompt: "あなたはgit commitメッセージ生成専用のアシスタントです。Conventional Commits形式のコミットメッセージを1行だけ出力してください。余計な説明は不要です。",
+      },
+    });
+
+    // タイムアウト付きで結果を待つ
+    let output = "";
+    const timeout = new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error("timeout")), COMMIT.GENERATE_TIMEOUT_MS)
+    );
+
+    await Promise.race([
+      (async () => {
+        for await (const message of result as AsyncIterable<Record<string, unknown>>) {
+          if (message.type === "result" && message.subtype === "success") {
+            output = (message.result as string) || "";
+          }
+        }
+      })(),
+      timeout,
+    ]);
+
+    // 出力をクリーンアップ（コードブロック除去、先頭行のみ）
+    const cleaned = output
+      .replace(/```[^\n]*\n?/g, "")
+      .trim()
+      .split("\n")[0]
+      .trim();
+
+    if (cleaned && /^\w+(\(.+\))?:\s/.test(cleaned)) {
+      return cleaned;
+    }
+
+    // Conventional Commits 形式でなければフォールバック
+    return generateCommitMessageFallback(diffStat);
+  } catch {
+    return generateCommitMessageFallback(diffStat);
+  }
 }
 
 /**
- * プロンプト内容からConventional Commit typeを推定
+ * diffStatからフォールバックのコミットメッセージを生成する
  */
-function detectCommitType(text: string): string {
-  const lower = text.toLowerCase();
+function generateCommitMessageFallback(diffStat: string): string {
+  const type = detectCommitTypeFromStat(diffStat);
+  const subject = buildSubjectFromStat(diffStat);
+  return `${type}: ${subject}`;
+}
 
-  // 修正系
-  if (/(fix|修正|バグ|bug|直し|直す|壊れ|broken|error|エラー)/.test(lower)) return "fix";
+/**
+ * diffStatの内容からConventional Commit typeを推定
+ */
+function detectCommitTypeFromStat(diffStat: string): string {
+  const lower = diffStat.toLowerCase();
 
-  // リファクタリング系
-  if (/(refactor|リファクタ|整理|cleanup|clean up|書き換え|書き直し)/.test(lower)) return "refactor";
+  if (/test/.test(lower)) return "test";
+  if (/readme|\.md/.test(lower)) return "docs";
+  if (/\.css|\.scss|\.less/.test(lower)) return "style";
 
-  // テスト系
-  if (/(test|テスト|spec)/.test(lower)) return "test";
-
-  // ドキュメント系
-  if (/(readme|ドキュメント|コメント)/.test(lower)) return "docs";
-
-  // スタイル系
-  if (/(style|スタイル|css|デザイン|見た目|レイアウト)/.test(lower)) return "style";
-
-  // 削除系
-  if (/(remov|delet|削除|除去|取り除|不要)/.test(lower)) return "chore";
-
-  // パフォーマンス系
-  if (/(perf|パフォーマンス|高速|最適化|optimiz)/.test(lower)) return "perf";
-
-  // デフォルト: 機能追加
   return "feat";
 }
 
 /**
- * プロンプトの先頭行からコミットのサブジェクトを生成する
+ * diffStatからコミットのサブジェクトを生成する
  */
-function buildSubject(text: string, maxLength: number): string {
-  let subject = text;
+function buildSubjectFromStat(diffStat: string): string {
+  // diffStat の最終行（サマリー行）を取得: "3 files changed, 10 insertions(+), 2 deletions(-)"
+  const lines = diffStat.trim().split("\n");
 
-  // 末尾の句読点・記号を除去
-  subject = subject.replace(/[。、.!！？?]+$/g, "");
+  // 変更ファイル名を抽出
+  const fileNames = lines
+    .filter((line) => /\|/.test(line))
+    .map((line) => line.split("|")[0].trim())
+    .filter(Boolean);
 
-  if (subject.length > maxLength) {
-    subject = subject.substring(0, maxLength - 1) + "…";
+  if (fileNames.length > 0) {
+    const display = fileNames.length <= 3
+      ? fileNames.join(", ")
+      : `${fileNames.slice(0, 2).join(", ")} 他${fileNames.length - 2}件`;
+    return `update ${display}`;
   }
 
-  return subject || "update via Discord Claude Dev";
+  return "update via Discord Claude Dev";
 }
 
 /**

@@ -3,9 +3,8 @@ import type { Interaction } from "discord.js";
 import * as git from "../git-manager.ts";
 import projectManager from "../project-manager.ts";
 import { isAllowed } from "../utils/permissions.ts";
-import { getProjectChannelId, getContextId } from "../utils/context.ts";
-import { DISCORD } from "../config.ts";
-import { getLastPrompt, clearLastPrompt } from "./claude-request.ts";
+import { getProjectChannelId } from "../utils/context.ts";
+import { COMMIT } from "../config.ts";
 
 export async function handleInteraction(interaction: Interaction): Promise<void> {
   if (!interaction.isButton()) return;
@@ -30,11 +29,11 @@ export async function handleInteraction(interaction: Interaction): Promise<void>
     case "commit_approve": {
       try {
         const diffStat = git.getDiffStat(project.path);
-        const prompt = getLastPrompt(getContextId(interaction));
-        const commitMsg = prompt
-          ? git.generateCommitMessage(prompt, diffStat)
-          : `feat: update via Discord Claude Dev\n\n${diffStat.substring(0, DISCORD.MAX_COMMIT_DIFF_DISPLAY)}`;
-        clearLastPrompt(getContextId(interaction));
+        const diff = git.getDiff(project.path);
+        const commitMsg = await git.generateCommitMessage(
+          diff.length > COMMIT.MAX_DIFF_LENGTH ? diff.substring(0, COMMIT.MAX_DIFF_LENGTH) : diff,
+          diffStat,
+        );
         const result = git.commitAndPush(project.path, commitMsg);
         const icon = result.success ? (result.pushed === false ? "⚠️" : "✅") : "⚠️";
         await interaction.update({

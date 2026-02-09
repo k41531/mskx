@@ -10,23 +10,6 @@ import createLogger from "../utils/logger.ts";
 
 const log = createLogger("claude-request");
 
-// コンテキストごとに最後のプロンプトを保持（コミットメッセージ生成用）
-const lastPrompts = new Map<string, string>();
-
-/**
- * コンテキストの最後のプロンプトを取得
- */
-export function getLastPrompt(contextId: string): string | null {
-  return lastPrompts.get(contextId) || null;
-}
-
-/**
- * コンテキストの最後のプロンプトをクリア
- */
-export function clearLastPrompt(contextId: string): void {
-  lastPrompts.delete(contextId);
-}
-
 /**
  * スレッドを解決する（チャンネルなら新規作成、スレッドならそのまま返す）
  */
@@ -70,9 +53,6 @@ export async function handleClaudeRequest(message: Message): Promise<void> {
 
   // 実行中リアクション
   await message.react("⏳");
-
-  // プロンプトを保持（コミットメッセージ生成用）
-  lastPrompts.set(contextId, message.content);
 
   const streaming = new StreamingDisplay(thread);
 

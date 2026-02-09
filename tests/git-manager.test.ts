@@ -5,10 +5,16 @@ vi.mock("child_process", () => ({
   execFileSync: vi.fn(),
 }));
 
+vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
+  query: vi.fn(),
+}));
+
 import { execSync as _execSync, execFileSync as _execFileSync } from "child_process";
+import { query as _query } from "@anthropic-ai/claude-agent-sdk";
 
 const execSync = vi.mocked(_execSync);
 const execFileSync = vi.mocked(_execFileSync);
+const query = vi.mocked(_query);
 import {
   isGitRepo,
   getStatus,
@@ -261,81 +267,102 @@ describe("getRecentLogs", () => {
   });
 });
 
+/** Helper: create a mock async iterable that yields messages */
+function createMockQueryResult(messages: Record<string, unknown>[]) {
+  return {
+    async *[Symbol.asyncIterator]() {
+      for (const msg of messages) yield msg;
+    },
+  };
+}
+
 describe("generateCommitMessage", () => {
-  it("generates feat: prefix for feature-related prompts", () => {
-    const msg = generateCommitMessage("ログイン画面を追加して", "1 file changed");
+  it("returns Haiku-generated message on success", async () => {
+    query.mockReturnValue(createMockQueryResult([
+      { type: "result", subtype: "success", result: "feat: ログイン画面を追加", session_id: "s1" },
+    ]) as any);
+    const msg = await generateCommitMessage("diff --git a/login.ts\n+login", "1 file changed");
+    expect(msg).toBe("feat: ログイン画面を追加");
+    expect(query).toHaveBeenCalledWith(expect.objectContaining({
+      options: expect.objectContaining({ model: "claude-haiku-4-5-20251001", maxTurns: 1 }),
+    }));
+  });
+
+  it("strips code block markers from Haiku output", async () => {
+    query.mockReturnValue(createMockQueryResult([
+      { type: "result", subtype: "success", result: "```\nfix: バグ修正\n```", session_id: "s1" },
+    ]) as any);
+    const msg = await generateCommitMessage("diff content", "1 file changed");
+    expect(msg).toBe("fix: バグ修正");
+  });
+
+  it("uses only first line of multi-line Haiku output", async () => {
+    query.mockReturnValue(createMockQueryResult([
+      { type: "result", subtype: "success", result: "feat: 新機能\n\n詳細な説明", session_id: "s1" },
+    ]) as any);
+    const msg = await generateCommitMessage("diff content", "1 file changed");
+    expect(msg).toBe("feat: 新機能");
+  });
+
+  it("falls back to diffStat-based message when Haiku returns invalid format", async () => {
+    query.mockReturnValue(createMockQueryResult([
+      { type: "result", subtype: "success", result: "これはコミットメッセージです", session_id: "s1" },
+    ]) as any);
+    const msg = await generateCommitMessage("diff content", " file.ts | 5 +++--\n 1 file changed");
     expect(msg).toMatch(/^feat: /);
-    expect(msg).toContain("ログイン画面を追加して");
+    expect(msg).toContain("file.ts");
   });
 
-  it("generates fix: prefix for bug fix prompts", () => {
-    const msg = generateCommitMessage("認証のバグを修正して", "2 files changed");
-    expect(msg).toMatch(/^fix: /);
-    expect(msg).toContain("認証のバグを修正して");
-  });
-
-  it("generates refactor: prefix for refactoring prompts", () => {
-    const msg = generateCommitMessage("ユーザーモジュールをリファクタリング", "");
-    expect(msg).toMatch(/^refactor: /);
-  });
-
-  it("generates test: prefix for test prompts", () => {
-    const msg = generateCommitMessage("git-managerのテストを追加", "1 file changed");
+  it("falls back when query throws an error", async () => {
+    query.mockImplementation(() => { throw new Error("API error"); });
+    const msg = await generateCommitMessage("diff content", " test.ts | 3 +++\n 1 file changed");
     expect(msg).toMatch(/^test: /);
   });
 
-  it("generates docs: prefix for documentation prompts", () => {
-    const msg = generateCommitMessage("READMEを更新して", "1 file changed");
+  it("falls back when query returns empty result", async () => {
+    query.mockReturnValue(createMockQueryResult([
+      { type: "result", subtype: "success", result: "", session_id: "s1" },
+    ]) as any);
+    const msg = await generateCommitMessage("diff content", "1 file changed");
+    expect(msg).toMatch(/^feat: /);
+  });
+
+  it("truncates large diffs before sending to Haiku", async () => {
+    query.mockReturnValue(createMockQueryResult([
+      { type: "result", subtype: "success", result: "feat: 大きな変更", session_id: "s1" },
+    ]) as any);
+    const largeDiff = "a".repeat(10000);
+    await generateCommitMessage(largeDiff, "1 file changed");
+    const call = query.mock.calls[0][0] as { prompt: string };
+    expect(call.prompt).toContain("... (truncated)");
+    expect(call.prompt.length).toBeLessThan(largeDiff.length);
+  });
+
+  it("fallback uses 'docs' type for .md files", async () => {
+    query.mockImplementation(() => { throw new Error("fail"); });
+    const msg = await generateCommitMessage("diff", " README.md | 2 ++\n 1 file changed");
     expect(msg).toMatch(/^docs: /);
   });
 
-  it("generates style: prefix for style/UI prompts", () => {
-    const msg = generateCommitMessage("ボタンのスタイルを変更", "1 file changed");
-    expect(msg).toMatch(/^style: /);
+  it("fallback uses default message when diffStat has no file info", async () => {
+    query.mockImplementation(() => { throw new Error("fail"); });
+    const msg = await generateCommitMessage("diff", "変更なし");
+    expect(msg).toBe("feat: update via Discord Claude Dev");
   });
 
-  it("generates chore: prefix for deletion prompts", () => {
-    const msg = generateCommitMessage("不要なファイルを削除して", "1 file changed");
-    expect(msg).toMatch(/^chore: /);
+  it("fallback lists multiple files", async () => {
+    query.mockImplementation(() => { throw new Error("fail"); });
+    const stat = " src/a.ts | 5 +++--\n src/b.ts | 3 +++\n 2 files changed";
+    const msg = await generateCommitMessage("diff", stat);
+    expect(msg).toContain("src/a.ts");
+    expect(msg).toContain("src/b.ts");
   });
 
-  it("generates perf: prefix for performance prompts", () => {
-    const msg = generateCommitMessage("クエリのパフォーマンスを最適化", "1 file changed");
-    expect(msg).toMatch(/^perf: /);
-  });
-
-  it("includes diffStat in body", () => {
-    const msg = generateCommitMessage("新機能を追加", "3 files changed, 50 insertions(+)");
-    expect(msg).toContain("\n\n3 files changed, 50 insertions(+)");
-  });
-
-  it("uses only first line of multi-line prompt", () => {
-    const msg = generateCommitMessage("ヘッダーを追加して\n詳細な説明がここにある", "1 file changed");
-    expect(msg).toMatch(/^feat: ヘッダーを追加して/);
-    expect(msg).not.toContain("詳細な説明");
-  });
-
-  it("strips trailing punctuation from subject", () => {
-    const msg = generateCommitMessage("エラーハンドリングを追加。", "");
-    expect(msg).not.toMatch(/。/);
-  });
-
-  it("truncates long prompts with ellipsis", () => {
-    const longPrompt = "あ".repeat(200);
-    const msg = generateCommitMessage(longPrompt, "");
-    const firstLine = msg.split("\n")[0];
-    expect(firstLine.length).toBeLessThanOrEqual(72);
-    expect(firstLine).toContain("…");
-  });
-
-  it("falls back to default message for empty prompt", () => {
-    const msg = generateCommitMessage("", "1 file changed");
-    expect(msg).toContain("update via Discord Claude Dev");
-  });
-
-  it("omits body when diffStat is empty", () => {
-    const msg = generateCommitMessage("機能を追加", "");
-    expect(msg).not.toContain("\n\n");
+  it("fallback truncates file list when too many files", async () => {
+    query.mockImplementation(() => { throw new Error("fail"); });
+    const stat = " a.ts | 1 +\n b.ts | 1 +\n c.ts | 1 +\n d.ts | 1 +\n 4 files changed";
+    const msg = await generateCommitMessage("diff", stat);
+    expect(msg).toContain("他2件");
   });
 });
 

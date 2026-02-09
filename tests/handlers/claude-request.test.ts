@@ -46,7 +46,7 @@ vi.mock("../../utils/context.ts", async (importOriginal) => {
   };
 });
 
-import { handleClaudeRequest, getLastPrompt, clearLastPrompt } from "../../handlers/claude-request.ts";
+import { handleClaudeRequest } from "../../handlers/claude-request.ts";
 import { runClaude as _runClaude, isRunning as _isRunning } from "../../claude-runner.ts";
 import * as _git from "../../git-manager.ts";
 import _projectManager from "../../project-manager.ts";
@@ -192,29 +192,6 @@ describe("handleClaudeRequest", () => {
     await handleClaudeRequest(msg as any);
     expect(msg.react).toHaveBeenCalledWith("💥");
     expect(msg._thread.send).toHaveBeenCalledWith(expect.stringContaining("crash"));
-  });
-
-  it("stores the user prompt keyed by thread ID", async () => {
-    projectManager.get.mockReturnValue({ name: "app", path: "/app" });
-    runClaude.mockResolvedValue({ success: true, output: "done" });
-    git.isGitRepo.mockReturnValue(true);
-    git.getStatus.mockReturnValue([{ status: "M", file: "file.js" }]);
-    git.getDiffStat.mockReturnValue("1 file changed");
-    const msg = createMockMessage("ログイン機能を追加して", "ch-test");
-    await handleClaudeRequest(msg as any);
-    expect(getLastPrompt(msg._thread.id)).toBe("ログイン機能を追加して");
-  });
-
-  it("clearLastPrompt removes stored prompt", async () => {
-    projectManager.get.mockReturnValue({ name: "app", path: "/app" });
-    runClaude.mockResolvedValue({ success: true, output: "done" });
-    git.isGitRepo.mockReturnValue(false);
-    const msg = createMockMessage("テスト用プロンプト", "ch-clear");
-    await handleClaudeRequest(msg as any);
-    const threadId = msg._thread.id;
-    expect(getLastPrompt(threadId)).toBe("テスト用プロンプト");
-    clearLastPrompt(threadId);
-    expect(getLastPrompt(threadId)).toBeNull();
   });
 
   it("handles thread creation failure gracefully", async () => {
