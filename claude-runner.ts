@@ -20,6 +20,7 @@ for (const [contextId, data] of persisted) {
     lastActivity: data.lastActivity,
     running: false,
     abortController: null,
+    interrupted: data.interrupted,
   });
 }
 
@@ -80,7 +81,7 @@ function formatToolDetail(toolName: string, input: Record<string, unknown> | und
  * Claude Code SDK を使って指示を実行する
  */
 export async function runClaude(prompt: string, cwd: string, options: RunClaudeOptions = { contextId: "" }): Promise<RunClaudeResult> {
-  const { contextId, channel, timeout = CLAUDE.TIMEOUT_MS, onProgress, _retried = false } = options;
+  const { contextId, channel, timeout = CLAUDE.TIMEOUT_MS, onProgress, _retried = false, messageId, channelId } = options;
 
   log.info("execution started", { cwd, prompt: prompt.substring(0, 80) });
 
@@ -104,6 +105,12 @@ export async function runClaude(prompt: string, cwd: string, options: RunClaudeO
   session.running = true;
   session.lastActivity = Date.now();
   session.abortController = new AbortController();
+
+  // クラッシュ復旧用: 実行中タスク情報を永続化
+  if (messageId && channelId) {
+    session.interrupted = { prompt, channelId, messageId };
+    saveSessions(sessions);
+  }
 
   // タイムアウト制御
   const timer = setTimeout(() => {
@@ -271,6 +278,11 @@ export async function runClaude(prompt: string, cwd: string, options: RunClaudeO
     session.running = false;
     session.lastActivity = Date.now();
     session.abortController = null;
+    // シャットダウン中は interrupted を保持（再起動後に復旧するため）
+    if (!shuttingDown) {
+      session.interrupted = undefined;
+    }
+    saveSessions(sessions);
     // 未回答の質問があればキャンセル
     if (contextId) {
       cancelPendingQuestion(contextId);
@@ -324,10 +336,14 @@ export function isRunning(contextId: string): boolean {
   return session?.running || false;
 }
 
+/** シャットダウン中フラグ（interrupted を保持するために使用） */
+let shuttingDown = false;
+
 /**
  * 全セッションの実行中タスクを中断（グレースフルシャットダウン用）
  */
 export function abortAllSessions(): void {
+  shuttingDown = true;
   for (const [contextId, session] of sessions) {
     if (session.running && session.abortController) {
       log.info("aborting session for shutdown", { contextId });
@@ -341,4 +357,17 @@ export function abortAllSessions(): void {
  */
 export function getActiveSessions(): IterableIterator<Session> {
   return sessions.values();
+}
+
+/**
+ * 中断されたセッション一覧を取得（クラッシュ復旧用）
+ */
+export function getInterruptedSessions(): Array<{ contextId: string; session: Session }> {
+  const result: Array<{ contextId: string; session: Session }> = [];
+  for (const [contextId, session] of sessions) {
+    if (session.interrupted) {
+      result.push({ contextId, session });
+    }
+  }
+  return result;
 }

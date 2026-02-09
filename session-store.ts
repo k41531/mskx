@@ -55,6 +55,7 @@ export function saveSessions(sessions: Map<string, Session>): void {
         data[channelId] = {
           sessionId: session.sessionId,
           lastActivity: session.lastActivity,
+          ...(session.interrupted && { interrupted: session.interrupted }),
         };
       }
     }

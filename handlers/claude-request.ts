@@ -62,6 +62,8 @@ export async function handleClaudeRequest(message: Message): Promise<void> {
       timeout: CLAUDE.TIMEOUT_MS,
       contextId,
       channel: thread,
+      messageId: message.id,
+      channelId: thread.id,
       onProgress: async (event) => {
         if (event.type === "assistant") {
           streaming.addText(event.text);

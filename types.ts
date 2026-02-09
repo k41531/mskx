@@ -6,11 +6,21 @@ export interface Session {
   lastActivity: number;
   running: boolean;
   abortController: AbortController | null;
+  /** クラッシュ復旧用: 実行中だったタスクの情報 */
+  interrupted?: InterruptedTask;
 }
 
 export interface PersistedSession {
   sessionId: string;
   lastActivity: number;
+  /** クラッシュ時復旧用: 実行中だったタスクの情報 */
+  interrupted?: InterruptedTask;
+}
+
+export interface InterruptedTask {
+  prompt: string;
+  channelId: string;
+  messageId: string;
 }
 
 // プロジェクト関連
@@ -43,6 +53,10 @@ export interface RunClaudeOptions {
   timeout?: number;
   onProgress?: (event: ProgressEvent) => Promise<void> | void;
   _retried?: boolean;
+  /** クラッシュ復旧用: 元メッセージID */
+  messageId?: string;
+  /** クラッシュ復旧用: 元チャンネル/スレッドID */
+  channelId?: string;
 }
 
 export interface RunClaudeResult {
