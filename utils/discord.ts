@@ -68,7 +68,7 @@ export async function sendConfirmation(channel: SendableChannels, summary: strin
 
 /**
  * ストリーミング表示を管理するクラス
- * Claudeの応答をバッファリングし、1つのメッセージを編集して更新する
+ * テキスト応答は生Markdownで、ツール使用はコードブロックで別メッセージとして送信する
  */
 export class StreamingDisplay {
   private channel: SendableChannels;
@@ -80,6 +80,7 @@ export class StreamingDisplay {
   private currentMessage: Message | null;
   private renderedContent: string;
   private toolLines: string[];
+  private mode: "text" | "tool";
 
   // codeBlock("") = "```\n\n```" = 8文字分のオーバーヘッド
   private static readonly CODE_BLOCK_OVERHEAD = 8;
@@ -92,6 +93,7 @@ export class StreamingDisplay {
     this.currentMessage = null;
     this.renderedContent = "";
     this.toolLines = [];
+    this.mode = "text";
     this.flushIntervalMs = flushIntervalMs;
     this.timer = setInterval(() => {
       if (!this.flushing) {
@@ -102,29 +104,34 @@ export class StreamingDisplay {
 
   addText(text: string | null | undefined): void {
     if (!text || this.finished) return;
+    if (this.mode === "tool") {
+      // ツールメッセージを確定し、新しいテキストメッセージを開始
+      this.currentMessage = null;
+      this.renderedContent = "";
+      this.toolLines = [];
+      this.mode = "text";
+    }
     this.buffer += text;
   }
 
   async addToolUse(summary: string): Promise<void> {
     if (this.finished) return;
     if (this.flushing) await this.flushing;
+
+    // テキストモードならテキストメッセージを確定してからツールモードへ
+    if (this.mode === "text") {
+      await this._flushText();
+      this.currentMessage = null;
+      this.renderedContent = "";
+      this.mode = "tool";
+      this.toolLines = [];
+    }
+
     const display = summary.length > DISCORD.MAX_MESSAGE_LENGTH
       ? summary.substring(0, DISCORD.MAX_MESSAGE_LENGTH - 3) + "..."
       : summary;
     this.toolLines.push(display);
-    await this._flush();
-  }
-
-  private _buildDisplay(text: string, tools: string[]): string {
-    let display = text;
-    if (tools.length > 0) {
-      display += "\n---\n" + tools.join("\n");
-    }
-    return display;
-  }
-
-  private _fitsInMessage(display: string): boolean {
-    return (display.length + StreamingDisplay.CODE_BLOCK_OVERHEAD) <= DISCORD.MAX_MESSAGE_LENGTH;
+    await this._flushTool();
   }
 
   private async _editOrSend(content: string): Promise<void> {
@@ -144,43 +151,68 @@ export class StreamingDisplay {
   }
 
   private async _flush(): Promise<void> {
-    if (!this.buffer && this.toolLines.length === 0 && !this.renderedContent) return;
-    if (!this.buffer && this.renderedContent) {
-      // バッファは空だがツール行の更新がある場合
-      const display = this._buildDisplay(this.renderedContent, this.toolLines);
-      if (this._fitsInMessage(display)) {
-        await this._editOrSend(codeBlock(display));
-        return;
-      }
+    if (this.mode === "text") {
+      await this._flushText();
+    } else {
+      await this._flushTool();
     }
+  }
+
+  private async _flushText(): Promise<void> {
+    if (!this.buffer && !this.renderedContent) return;
     if (!this.buffer) return;
 
     const newText = this.buffer;
     this.buffer = "";
 
     const candidateRendered = this.renderedContent + newText;
-    const candidateDisplay = this._buildDisplay(candidateRendered, this.toolLines);
 
-    if (this._fitsInMessage(candidateDisplay)) {
+    if (candidateRendered.length <= DISCORD.MAX_MESSAGE_LENGTH) {
       this.renderedContent = candidateRendered;
-      await this._editOrSend(codeBlock(candidateDisplay));
+      await this._editOrSend(this.renderedContent);
     } else {
       // 現在のメッセージを確定し、新しいメッセージを開始
       this.currentMessage = null;
       this.renderedContent = newText;
-      this.toolLines = [];
-      const freshDisplay = this._buildDisplay(this.renderedContent, this.toolLines);
-      if (this._fitsInMessage(freshDisplay)) {
-        await this._editOrSend(codeBlock(freshDisplay));
+
+      if (newText.length <= DISCORD.MAX_MESSAGE_LENGTH) {
+        await this._editOrSend(this.renderedContent);
       } else {
-        // テキスト単体でも超過 → チャンク分割
-        await this._sendChunked(newText);
+        // テキスト単体でも超過 → チャンク分割（生テキスト）
+        await this._sendChunkedRaw(newText);
         this.renderedContent = "";
       }
     }
   }
 
-  private async _sendChunked(text: string): Promise<void> {
+  private async _flushTool(): Promise<void> {
+    if (this.toolLines.length === 0) return;
+    const content = this.toolLines.join("\n");
+    const wrapped = codeBlock(content);
+
+    if (wrapped.length <= DISCORD.MAX_MESSAGE_LENGTH) {
+      await this._editOrSend(wrapped);
+    } else {
+      this.currentMessage = null;
+      await this._sendChunkedCodeBlock(content);
+    }
+  }
+
+  private async _sendChunkedRaw(text: string): Promise<void> {
+    const MAX = DISCORD.MAX_MESSAGE_LENGTH;
+    let remaining = text;
+    while (remaining.length > 0) {
+      const chunk = remaining.substring(0, MAX);
+      remaining = remaining.substring(MAX);
+      try {
+        this.currentMessage = await this.channel.send(chunk);
+      } catch {
+        this.currentMessage = null;
+      }
+    }
+  }
+
+  private async _sendChunkedCodeBlock(text: string): Promise<void> {
     const MAX = DISCORD.MAX_MESSAGE_LENGTH - StreamingDisplay.CODE_BLOCK_OVERHEAD;
     let remaining = text;
     while (remaining.length > 0) {
