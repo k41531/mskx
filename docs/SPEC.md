@@ -1,4 +1,4 @@
-# Discord Claude Dev — 仕様書
+# mskx — 仕様書
 
 ## 概要
 

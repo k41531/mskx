@@ -1,4 +1,4 @@
-# Discord Claude Dev
+# mskx
 
 Discord 経由で Claude Code を操作するセルフホスト型の開発支援 Bot。任意のプロジェクトをチャンネルに紐付け、メッセージで開発指示を送ると Claude Agent SDK がコード生成・編集を実行し、結果を返信する。
 
@@ -72,14 +72,14 @@ bun run dev              # 開発モード（ファイル変更で自動リロ�
 
 ```bash
 # pm2
-pm2 start launcher.js --name claude-dev
+pm2 start launcher.js --name mskx
 pm2 save && pm2 startup
 ```
 
 ```ini
-# /etc/systemd/system/claude-dev.service
+# /etc/systemd/system/mskx.service
 [Unit]
-Description=Discord Claude Dev Bot
+Description=mskx Bot
 After=network.target
 
 [Service]

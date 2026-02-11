@@ -12,7 +12,7 @@ type CommandHandler = (message: Message) => Promise<void>;
 
 async function handleHelp(message: Message): Promise<void> {
   const embed = new EmbedBuilder()
-    .setTitle("🤖 Discord Claude Dev — コマンド一覧")
+    .setTitle("🤖 mskx — コマンド一覧")
     .setDescription("Discordからコードを書かせるBotです")
     .addFields(
       {
@@ -242,7 +242,7 @@ async function handleSelf(message: Message): Promise<void> {
 
   try {
     const branch = git.getCurrentBranch(BOT_ROOT);
-    const project = projectManager.register(channelId, "discord-agent", BOT_ROOT, branch);
+    const project = projectManager.register(channelId, "mskx", BOT_ROOT, branch);
     await message.reply(
       `✅ Bot自身を登録しました\nプロジェクト: **${project.name}**\nパス: \`${project.path}\`\nブランチ: \`${branch}\`\n\n⚠️ コード変更後は \`!restart\` で再起動してください（自動でテスト・型チェックを実行します）`
     );
