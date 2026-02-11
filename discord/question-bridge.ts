@@ -1,8 +1,8 @@
 import { EmbedBuilder } from "discord.js";
 import type { SendableChannels } from "discord.js";
-import { QUESTION, COLORS } from "./config.ts";
-import createLogger from "./utils/logger.ts";
-import type { PendingQuestion } from "./types.ts";
+import { QUESTION, COLORS } from "../config.ts";
+import createLogger from "../utils/logger.ts";
+import type { PendingQuestion, QuestionChannel } from "../types.ts";
 
 const log = createLogger("question-bridge");
 
@@ -90,4 +90,16 @@ export function cancelAllPendingQuestions(): void {
     log.info("cancelled pending question", { channelId });
   }
   pendingQuestions.clear();
+}
+
+/**
+ * Discord チャンネルから QuestionChannel ドメインインターフェースを作成
+ * agent レイヤーは discord.js を知らずにこのインターフェースを使用する
+ */
+export function createQuestionChannel(channel: SendableChannels & { id: string }): QuestionChannel {
+  return {
+    id: channel.id,
+    askQuestion: (question: string) => askQuestion(channel, question),
+    cancel: () => cancelPendingQuestion(channel.id),
+  };
 }

@@ -17,7 +17,7 @@ import {
   hasPendingQuestion,
   cancelPendingQuestion,
   cancelAllPendingQuestions,
-} from "../question-bridge.ts";
+} from "../../discord/question-bridge.ts";
 
 function createMockChannel(id = "ch1") {
   return {

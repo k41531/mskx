@@ -1,12 +1,14 @@
 import { EmbedBuilder, codeBlock } from "discord.js";
 import type { Message } from "discord.js";
-import * as git from "../git-manager.ts";
+import * as git from "../git.ts";
 import projectManager from "../project-manager.ts";
-import { abortProcess, resetSession, getSessionInfo, getActiveSessions } from "../claude-runner.ts";
-import { sendLong } from "../utils/discord.ts";
-import { getProjectChannelId, getContextId } from "../utils/context.ts";
+import { abortProcess, resetSession, getSessionInfo, getActiveSessions } from "../agent/runner.ts";
+import { sendLong } from "./display.ts";
+import { getProjectChannelId, getContextId } from "./adapter.ts";
+import { verify } from "../self/safety.ts";
 import { COLORS, BOT_ROOT } from "../config.ts";
-import type { CommandHandler } from "../types.ts";
+
+type CommandHandler = (message: Message) => Promise<void>;
 
 async function handleHelp(message: Message): Promise<void> {
   const embed = new EmbedBuilder()
@@ -50,7 +52,7 @@ async function handleHelp(message: Message): Promise<void> {
         name: "🛠️ Bot管理",
         value: [
           "`!self` — Bot自身のディレクトリをプロジェクト登録",
-          "`!restart` — Botを再起動",
+          "`!restart` — Botを再起動（テスト・型チェック実行後）",
         ].join("\n"),
       }
     )
@@ -242,7 +244,7 @@ async function handleSelf(message: Message): Promise<void> {
     const branch = git.getCurrentBranch(BOT_ROOT);
     const project = projectManager.register(channelId, "discord-agent", BOT_ROOT, branch);
     await message.reply(
-      `✅ Bot自身を登録しました\nプロジェクト: **${project.name}**\nパス: \`${project.path}\`\nブランチ: \`${branch}\`\n\n⚠️ コード変更後は \`!restart\` で再起動が必要になる場合があります`
+      `✅ Bot自身を登録しました\nプロジェクト: **${project.name}**\nパス: \`${project.path}\`\nブランチ: \`${branch}\`\n\n⚠️ コード変更後は \`!restart\` で再起動してください（自動でテスト・型チェックを実行します）`
     );
   } catch (e) {
     await message.reply(`❌ 登録失敗: ${(e as Error).message}`);
@@ -260,7 +262,19 @@ async function handleRestart(message: Message): Promise<void> {
     return;
   }
 
-  await message.reply("🔄 Botを再起動します...");
+  // 自己改善の安全検証
+  await message.reply("🔍 テスト・型チェックを実行中...");
+  const result = await verify(BOT_ROOT);
+
+  if (!result.passed) {
+    const errorSummary = result.errors.slice(0, 3).join("\n");
+    await message.reply(
+      `❌ 検証失敗 — 再起動を中止しました\n${codeBlock(errorSummary.substring(0, 1500))}`
+    );
+    return;
+  }
+
+  await message.reply("✅ 検証通過。Botを再起動します...");
   // launcher.js がプロセス終了を検知して再起動する
   process.kill(process.pid, "SIGTERM");
 }

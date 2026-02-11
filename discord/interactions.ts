@@ -1,9 +1,10 @@
 import { codeBlock } from "discord.js";
 import type { Interaction } from "discord.js";
-import * as git from "../git-manager.ts";
+import * as git from "../git.ts";
+import { generateCommitMessage } from "../agent/mcp-tools.ts";
 import projectManager from "../project-manager.ts";
 import { isAllowed } from "../utils/permissions.ts";
-import { getProjectChannelId } from "../utils/context.ts";
+import { getProjectChannelId } from "./adapter.ts";
 import { COMMIT } from "../config.ts";
 
 export async function handleInteraction(interaction: Interaction): Promise<void> {
@@ -32,7 +33,7 @@ export async function handleInteraction(interaction: Interaction): Promise<void>
       try {
         const diffStat = git.getDiffStat(project.path);
         const diff = git.getDiff(project.path);
-        const commitMsg = await git.generateCommitMessage(
+        const commitMsg = await generateCommitMessage(
           diff.length > COMMIT.MAX_DIFF_LENGTH ? diff.substring(0, COMMIT.MAX_DIFF_LENGTH) : diff,
           diffStat,
         );

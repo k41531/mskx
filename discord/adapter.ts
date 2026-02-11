@@ -1,8 +1,7 @@
 /**
- * Discord スレッド / チャンネルのコンテキスト解決ユーティリティ
+ * Discord アダプタ — コンテキスト解決 + メッセージルーティング
  *
- * - contextId: セッション管理用。スレッドならスレッドID、チャンネルならチャンネルID
- * - projectChannelId: プロジェクト解決用。スレッドなら親チャンネルID、チャンネルならそのまま
+ * utils/context.ts の機能を統合し、Discord固有のルーティングロジックを集約する
  */
 
 import type { Message, ButtonInteraction } from "discord.js";

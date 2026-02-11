@@ -4,11 +4,14 @@ vi.mock("discord.js", () => ({
   codeBlock: vi.fn((text) => `\`\`\`\n${text}\n\`\`\``),
 }));
 
-vi.mock("../../git-manager.ts", () => ({
+vi.mock("../../git.ts", () => ({
   getDiff: vi.fn(),
   getDiffStat: vi.fn(),
   commitAndPush: vi.fn(),
   discardChanges: vi.fn(),
+}));
+
+vi.mock("../../agent/mcp-tools.ts", () => ({
   generateCommitMessage: vi.fn(),
 }));
 
@@ -22,17 +25,19 @@ vi.mock("../../utils/permissions.ts", () => ({
   isAllowed: vi.fn(),
 }));
 
-vi.mock("../../utils/context.ts", () => ({
+vi.mock("../../discord/adapter.ts", () => ({
   getProjectChannelId: vi.fn((i: any) => i.channel.isThread() ? i.channel.parentId : i.channel.id),
   getContextId: vi.fn((i: any) => i.channel.id),
 }));
 
-import { handleInteraction } from "../../handlers/interactions.ts";
-import * as _git from "../../git-manager.ts";
+import { handleInteraction } from "../../discord/interactions.ts";
+import * as _git from "../../git.ts";
+import { generateCommitMessage as _generateCommitMessage } from "../../agent/mcp-tools.ts";
 import _projectManager from "../../project-manager.ts";
 import { isAllowed as _isAllowed } from "../../utils/permissions.ts";
 
 const git = vi.mocked(_git);
+const generateCommitMessage = vi.mocked(_generateCommitMessage);
 const projectManager = vi.mocked(_projectManager);
 const isAllowed = vi.mocked(_isAllowed);
 
@@ -74,12 +79,12 @@ describe("handleInteraction", () => {
   it("commit_approve: generates commit message from diff and commits", async () => {
     git.getDiffStat.mockReturnValue("1 file changed");
     git.getDiff.mockReturnValue("diff --git a/file.ts b/file.ts\n+login screen");
-    git.generateCommitMessage.mockResolvedValue("feat: ログイン画面を追加");
+    generateCommitMessage.mockResolvedValue("feat: ログイン画面を追加");
     git.commitAndPush.mockReturnValue({ success: true, pushed: true, message: "done" });
     const interaction = createMockInteraction("commit_approve");
     await handleInteraction(interaction as any);
     expect(git.getDiff).toHaveBeenCalledWith("/app");
-    expect(git.generateCommitMessage).toHaveBeenCalledWith(
+    expect(generateCommitMessage).toHaveBeenCalledWith(
       "diff --git a/file.ts b/file.ts\n+login screen",
       "1 file changed",
     );
@@ -93,7 +98,7 @@ describe("handleInteraction", () => {
   it("commit_approve: shows warning on push failure", async () => {
     git.getDiffStat.mockReturnValue("1 file changed");
     git.getDiff.mockReturnValue("diff content");
-    git.generateCommitMessage.mockResolvedValue("test: テストを追加");
+    generateCommitMessage.mockResolvedValue("test: テストを追加");
     git.commitAndPush.mockReturnValue({ success: true, pushed: false, message: "push failed" });
     const interaction = createMockInteraction("commit_approve");
     await handleInteraction(interaction as any);

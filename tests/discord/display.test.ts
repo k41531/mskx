@@ -25,7 +25,7 @@ vi.mock("discord.js", () => {
   };
 });
 
-import { sendLong, sendConfirmation, StreamingDisplay } from "../../utils/discord.ts";
+import { sendLong, sendConfirmation, StreamingDisplay } from "../../discord/display.ts";
 
 function createMockMessage() {
   return {

@@ -5,16 +5,10 @@ vi.mock("child_process", () => ({
   execFileSync: vi.fn(),
 }));
 
-vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
-  query: vi.fn(),
-}));
-
 import { execSync as _execSync, execFileSync as _execFileSync } from "child_process";
-import { query as _query } from "@anthropic-ai/claude-agent-sdk";
 
 const execSync = vi.mocked(_execSync);
 const execFileSync = vi.mocked(_execFileSync);
-const query = vi.mocked(_query);
 import {
   isGitRepo,
   getStatus,
@@ -24,8 +18,7 @@ import {
   getCurrentBranch,
   getRecentLogs,
   discardChanges,
-  generateCommitMessage,
-} from "../git-manager.ts";
+} from "../git.ts";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -264,105 +257,6 @@ describe("getRecentLogs", () => {
       expect.arrayContaining(["-100"]),
       expect.any(Object)
     );
-  });
-});
-
-/** Helper: create a mock async iterable that yields messages */
-function createMockQueryResult(messages: Record<string, unknown>[]) {
-  return {
-    async *[Symbol.asyncIterator]() {
-      for (const msg of messages) yield msg;
-    },
-  };
-}
-
-describe("generateCommitMessage", () => {
-  it("returns Haiku-generated message on success", async () => {
-    query.mockReturnValue(createMockQueryResult([
-      { type: "result", subtype: "success", result: "feat: ログイン画面を追加", session_id: "s1" },
-    ]) as any);
-    const msg = await generateCommitMessage("diff --git a/login.ts\n+login", "1 file changed");
-    expect(msg).toBe("feat: ログイン画面を追加");
-    expect(query).toHaveBeenCalledWith(expect.objectContaining({
-      options: expect.objectContaining({ model: "claude-haiku-4-5-20251001", maxTurns: 1 }),
-    }));
-  });
-
-  it("strips code block markers from Haiku output", async () => {
-    query.mockReturnValue(createMockQueryResult([
-      { type: "result", subtype: "success", result: "```\nfix: バグ修正\n```", session_id: "s1" },
-    ]) as any);
-    const msg = await generateCommitMessage("diff content", "1 file changed");
-    expect(msg).toBe("fix: バグ修正");
-  });
-
-  it("uses only first line of multi-line Haiku output", async () => {
-    query.mockReturnValue(createMockQueryResult([
-      { type: "result", subtype: "success", result: "feat: 新機能\n\n詳細な説明", session_id: "s1" },
-    ]) as any);
-    const msg = await generateCommitMessage("diff content", "1 file changed");
-    expect(msg).toBe("feat: 新機能");
-  });
-
-  it("falls back to diffStat-based message when Haiku returns invalid format", async () => {
-    query.mockReturnValue(createMockQueryResult([
-      { type: "result", subtype: "success", result: "これはコミットメッセージです", session_id: "s1" },
-    ]) as any);
-    const msg = await generateCommitMessage("diff content", " file.ts | 5 +++--\n 1 file changed");
-    expect(msg).toMatch(/^feat: /);
-    expect(msg).toContain("file.ts");
-  });
-
-  it("falls back when query throws an error", async () => {
-    query.mockImplementation(() => { throw new Error("API error"); });
-    const msg = await generateCommitMessage("diff content", " test.ts | 3 +++\n 1 file changed");
-    expect(msg).toMatch(/^test: /);
-  });
-
-  it("falls back when query returns empty result", async () => {
-    query.mockReturnValue(createMockQueryResult([
-      { type: "result", subtype: "success", result: "", session_id: "s1" },
-    ]) as any);
-    const msg = await generateCommitMessage("diff content", "1 file changed");
-    expect(msg).toMatch(/^feat: /);
-  });
-
-  it("truncates large diffs before sending to Haiku", async () => {
-    query.mockReturnValue(createMockQueryResult([
-      { type: "result", subtype: "success", result: "feat: 大きな変更", session_id: "s1" },
-    ]) as any);
-    const largeDiff = "a".repeat(10000);
-    await generateCommitMessage(largeDiff, "1 file changed");
-    const call = query.mock.calls[0][0] as { prompt: string };
-    expect(call.prompt).toContain("... (truncated)");
-    expect(call.prompt.length).toBeLessThan(largeDiff.length);
-  });
-
-  it("fallback uses 'docs' type for .md files", async () => {
-    query.mockImplementation(() => { throw new Error("fail"); });
-    const msg = await generateCommitMessage("diff", " README.md | 2 ++\n 1 file changed");
-    expect(msg).toMatch(/^docs: /);
-  });
-
-  it("fallback uses default message when diffStat has no file info", async () => {
-    query.mockImplementation(() => { throw new Error("fail"); });
-    const msg = await generateCommitMessage("diff", "変更なし");
-    expect(msg).toBe("feat: update via Discord Claude Dev");
-  });
-
-  it("fallback lists multiple files", async () => {
-    query.mockImplementation(() => { throw new Error("fail"); });
-    const stat = " src/a.ts | 5 +++--\n src/b.ts | 3 +++\n 2 files changed";
-    const msg = await generateCommitMessage("diff", stat);
-    expect(msg).toContain("src/a.ts");
-    expect(msg).toContain("src/b.ts");
-  });
-
-  it("fallback truncates file list when too many files", async () => {
-    query.mockImplementation(() => { throw new Error("fail"); });
-    const stat = " a.ts | 1 +\n b.ts | 1 +\n c.ts | 1 +\n d.ts | 1 +\n 4 files changed";
-    const msg = await generateCommitMessage("diff", stat);
-    expect(msg).toContain("他2件");
   });
 });
 

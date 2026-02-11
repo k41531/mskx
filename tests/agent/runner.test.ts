@@ -11,31 +11,29 @@ vi.mock("zod/v4", () => ({
   z: { string: () => ({ describe: () => ({}) }) },
 }));
 
-vi.mock("../question-bridge.ts", () => ({
+vi.mock("../../discord/question-bridge.ts", () => ({
   askQuestion: vi.fn(),
-  cancelPendingQuestion: vi.fn(),
 }));
 
-vi.mock("../session-store.ts", () => ({
+vi.mock("../../agent/session-store.ts", () => ({
   loadSessions: vi.fn(() => new Map()),
   saveSessions: vi.fn(),
 }));
 
 import { query as _query, createSdkMcpServer } from "@anthropic-ai/claude-agent-sdk";
-import { cancelPendingQuestion } from "../question-bridge.ts";
-import { saveSessions as _saveSessions } from "../session-store.ts";
+import { saveSessions as _saveSessions } from "../../agent/session-store.ts";
 
 const query = vi.mocked(_query) as any;
 const saveSessions = vi.mocked(_saveSessions);
 import {
-  runClaude,
+  runTask,
   abortProcess,
   resetSession,
   getSessionInfo,
   isRunning,
   abortAllSessions,
   getActiveSessions,
-} from "../claude-runner.ts";
+} from "../../agent/runner.ts";
 
 /**
  * Helper: create a mock async iterable that yields the given messages
@@ -64,7 +62,7 @@ beforeEach(() => {
   resetSession("ch2");
 });
 
-describe("runClaude", () => {
+describe("runTask", () => {
   it("returns success with output on successful query", async () => {
     query.mockReturnValue(
       mockQueryResult([
@@ -80,7 +78,7 @@ describe("runClaude", () => {
       ])
     );
 
-    const result = await runClaude("create a file", "/project", {
+    const result = await runTask({ prompt: "create a file", cwd: "/project",
       contextId: "test-channel",
     });
 
@@ -98,7 +96,7 @@ describe("runClaude", () => {
       ])
     );
 
-    await runClaude("test prompt", "/my/project", { contextId: "test-channel" });
+    await runTask({ prompt: "test prompt", cwd: "/my/project", contextId: "test-channel" });
 
     expect(query).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -128,7 +126,7 @@ describe("runClaude", () => {
       ])
     );
 
-    const result = await runClaude("do something", "/project", {
+    const result = await runTask({ prompt: "do something", cwd: "/project",
       contextId: "test-channel",
     });
 
@@ -155,13 +153,13 @@ describe("runClaude", () => {
     });
 
     // Start first execution (don't await)
-    const first = runClaude("task 1", "/project", { contextId: "ch1" });
+    const first = runTask({ prompt: "task 1", cwd: "/project", contextId: "ch1" });
 
     // Wait a tick for the first call to set running=true
     await new Promise((r) => setTimeout(r, 10));
 
     // Second execution should be rejected immediately
-    const second = await runClaude("task 2", "/project", { contextId: "ch1" });
+    const second = await runTask({ prompt: "task 2", cwd: "/project", contextId: "ch1" });
     expect(second.success).toBe(false);
     expect(second.error).toBe("前のタスクがまだ実行中です");
 
@@ -178,7 +176,7 @@ describe("runClaude", () => {
         { type: "result", subtype: "success", session_id: "sess-abc", result: "done" },
       ])
     );
-    await runClaude("first", "/project", { contextId: "test-channel" });
+    await runTask({ prompt: "first", cwd: "/project", contextId: "test-channel" });
 
     // Second call should include resume
     query.mockReturnValue(
@@ -186,7 +184,7 @@ describe("runClaude", () => {
         { type: "result", subtype: "success", session_id: "sess-abc", result: "continued" },
       ])
     );
-    await runClaude("second", "/project", { contextId: "test-channel" });
+    await runTask({ prompt: "second", cwd: "/project", contextId: "test-channel" });
 
     const secondCall = query.mock.calls[1][0];
     expect(secondCall.options.resume).toBe("sess-abc");
@@ -200,7 +198,7 @@ describe("runClaude", () => {
       ])
     );
 
-    await runClaude("test", "/project", { contextId: "test-channel" });
+    await runTask({ prompt: "test", cwd: "/project", contextId: "test-channel" });
     expect(isRunning("test-channel")).toBe(false);
   });
 
@@ -209,7 +207,7 @@ describe("runClaude", () => {
       throw new Error("unexpected error");
     });
 
-    await runClaude("test", "/project", { contextId: "test-channel" });
+    await runTask({ prompt: "test", cwd: "/project", contextId: "test-channel" });
     expect(isRunning("test-channel")).toBe(false);
   });
 
@@ -226,7 +224,7 @@ describe("runClaude", () => {
       ]);
     });
 
-    const result = await runClaude("test", "/project", { contextId: "test-channel" });
+    const result = await runTask({ prompt: "test", cwd: "/project", contextId: "test-channel" });
     expect(result.success).toBe(true);
     expect(result.output).toBe("retried");
     expect(callCount).toBe(2);
@@ -237,7 +235,7 @@ describe("runClaude", () => {
       throw new Error("no conversation found for session");
     });
 
-    const result = await runClaude("test", "/project", { contextId: "test-channel" });
+    const result = await runTask({ prompt: "test", cwd: "/project", contextId: "test-channel" });
     expect(result.success).toBe(false);
     expect(result.error).toContain("no conversation found");
   });
@@ -250,8 +248,8 @@ describe("runClaude", () => {
       ])
     );
 
-    const mockChannel = { id: "test-channel", send: vi.fn() } as any;
-    await runClaude("test", "/project", { contextId: "test-channel", channel: mockChannel });
+    const mockChannel = { id: "test-channel", askQuestion: vi.fn(), cancel: vi.fn() } as any;
+    await runTask({ prompt: "test", cwd: "/project", contextId: "test-channel", questionChannel: mockChannel });
 
     expect(createSdkMcpServer).toHaveBeenCalledWith(
       expect.objectContaining({ name: "discord" })
@@ -269,7 +267,7 @@ describe("runClaude", () => {
       ])
     );
 
-    await runClaude("test", "/project", { contextId: "test-channel" });
+    await runTask({ prompt: "test", cwd: "/project", contextId: "test-channel" });
 
     expect(createSdkMcpServer).not.toHaveBeenCalled();
     const opts = query.mock.calls[0][0].options;
@@ -283,8 +281,9 @@ describe("runClaude", () => {
       ])
     );
 
-    await runClaude("test", "/project", { contextId: "test-channel" });
-    expect(cancelPendingQuestion).toHaveBeenCalledWith("test-channel");
+    const mockChannel = { id: "test-channel", askQuestion: vi.fn(), cancel: vi.fn() } as any;
+    await runTask({ prompt: "test", cwd: "/project", contextId: "test-channel", questionChannel: mockChannel });
+    expect(mockChannel.cancel).toHaveBeenCalled();
   });
 
   it("calls onProgress with assistant text", async () => {
@@ -301,7 +300,7 @@ describe("runClaude", () => {
     );
 
     const onProgress = vi.fn();
-    await runClaude("test", "/project", { contextId: "test-channel", onProgress });
+    await runTask({ prompt: "test", cwd: "/project", contextId: "test-channel", onProgress });
 
     expect(onProgress).toHaveBeenCalledWith({ type: "assistant", text: "Hello from Claude" });
   });
@@ -325,7 +324,7 @@ describe("runClaude", () => {
     );
 
     const onProgress = vi.fn();
-    await runClaude("test", "/project", { contextId: "test-channel", onProgress });
+    await runTask({ prompt: "test", cwd: "/project", contextId: "test-channel", onProgress });
 
     expect(onProgress).toHaveBeenCalledWith({ type: "tool", summary: "🔧 Read: /src/index.js" });
     expect(onProgress).toHaveBeenCalledWith({ type: "assistant", text: "Let me read that file." });
@@ -349,7 +348,7 @@ describe("runClaude", () => {
     );
 
     const onProgress = vi.fn();
-    await runClaude("test", "/project", { contextId: "test-channel", onProgress });
+    await runTask({ prompt: "test", cwd: "/project", contextId: "test-channel", onProgress });
 
     expect(onProgress).toHaveBeenCalledWith({ type: "tool", summary: "🔧 Glob" });
   });
@@ -369,7 +368,7 @@ describe("runClaude", () => {
     );
 
     const onProgress = vi.fn();
-    await runClaude("test", "/project", { contextId: "test-channel", onProgress });
+    await runTask({ prompt: "test", cwd: "/project", contextId: "test-channel", onProgress });
 
     expect(onProgress).toHaveBeenCalledWith({ type: "tool", summary: "Read src/index.js" });
   });
@@ -388,7 +387,7 @@ describe("runClaude", () => {
     );
 
     // Should not throw even without onProgress
-    const result = await runClaude("test", "/project", { contextId: "test-channel" });
+    const result = await runTask({ prompt: "test", cwd: "/project", contextId: "test-channel" });
     expect(result.success).toBe(true);
   });
 
@@ -399,7 +398,7 @@ describe("runClaude", () => {
       throw err;
     });
 
-    const result = await runClaude("test", "/project", { contextId: "test-channel" });
+    const result = await runTask({ prompt: "test", cwd: "/project", contextId: "test-channel" });
     expect(result.success).toBe(false);
     expect(result.error).toContain("中断されました");
   });
@@ -419,7 +418,7 @@ describe("abortProcess", () => {
       },
     });
 
-    const execution = runClaude("task", "/project", { contextId: "ch1" });
+    const execution = runTask({ prompt: "task", cwd: "/project", contextId: "ch1" });
     await new Promise((r) => setTimeout(r, 10));
 
     const aborted = abortProcess("ch1");
@@ -439,7 +438,7 @@ describe("abortProcess", () => {
         { type: "result", subtype: "success", session_id: "s1", result: "ok" },
       ])
     );
-    await runClaude("test", "/project", { contextId: "ch1" });
+    await runTask({ prompt: "test", cwd: "/project", contextId: "ch1" });
     expect(abortProcess("ch1")).toBe(false);
   });
 });
@@ -451,7 +450,7 @@ describe("resetSession", () => {
         { type: "result", subtype: "success", session_id: "s1", result: "ok" },
       ])
     );
-    await runClaude("test", "/project", { contextId: "ch1" });
+    await runTask({ prompt: "test", cwd: "/project", contextId: "ch1" });
     expect(getSessionInfo("ch1")).not.toBeNull();
 
     resetSession("ch1");
@@ -471,7 +470,7 @@ describe("getSessionInfo", () => {
         { type: "result", subtype: "success", session_id: "sess-info", result: "ok" },
       ])
     );
-    await runClaude("test", "/project", { contextId: "ch1" });
+    await runTask({ prompt: "test", cwd: "/project", contextId: "ch1" });
 
     const info = getSessionInfo("ch1");
     expect(info).toEqual(
@@ -496,7 +495,7 @@ describe("isRunning", () => {
         { type: "result", subtype: "success", session_id: "s1", result: "ok" },
       ])
     );
-    await runClaude("test", "/project", { contextId: "ch1" });
+    await runTask({ prompt: "test", cwd: "/project", contextId: "ch1" });
     expect(isRunning("ch1")).toBe(false);
   });
 });
@@ -515,8 +514,8 @@ describe("abortAllSessions", () => {
       },
     });
 
-    const exec1 = runClaude("task1", "/p1", { contextId: "ch1" });
-    const exec2 = runClaude("task2", "/p2", { contextId: "ch2" });
+    const exec1 = runTask({ prompt: "task1", cwd: "/p1", contextId: "ch1" });
+    const exec2 = runTask({ prompt: "task2", cwd: "/p2", contextId: "ch2" });
     await new Promise((r) => setTimeout(r, 10));
 
     abortAllSessions();
@@ -536,7 +535,7 @@ describe("session persistence", () => {
       ])
     );
 
-    await runClaude("test", "/project", { contextId: "test-channel" });
+    await runTask({ prompt: "test", cwd: "/project", contextId: "test-channel" });
 
     expect(saveSessions).toHaveBeenCalled();
   });
@@ -547,7 +546,7 @@ describe("session persistence", () => {
         { type: "result", subtype: "success", session_id: "s1", result: "ok" },
       ])
     );
-    await runClaude("test", "/project", { contextId: "ch1" });
+    await runTask({ prompt: "test", cwd: "/project", contextId: "ch1" });
 
     saveSessions.mockClear();
     resetSession("ch1");
@@ -563,7 +562,7 @@ describe("session persistence", () => {
         { type: "result", subtype: "success", session_id: "sess-old", result: "ok" },
       ])
     );
-    await runClaude("first", "/project", { contextId: "test-channel" });
+    await runTask({ prompt: "first", cwd: "/project", contextId: "test-channel" });
 
     saveSessions.mockClear();
 
@@ -580,7 +579,7 @@ describe("session persistence", () => {
       ]);
     });
 
-    await runClaude("second", "/project", { contextId: "test-channel" });
+    await runTask({ prompt: "second", cwd: "/project", contextId: "test-channel" });
 
     // saveSessions should be called: once for clearing stale sessionId, once for new init
     expect(saveSessions).toHaveBeenCalled();

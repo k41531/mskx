@@ -1,12 +1,12 @@
 import "dotenv/config";
 import { Client, GatewayIntentBits } from "discord.js";
-import { COMMANDS } from "./handlers/commands.ts";
-import { handleInteraction } from "./handlers/interactions.ts";
-import { handleClaudeRequest, executeClaudeTask } from "./handlers/claude-request.ts";
+import { COMMANDS } from "./discord/commands.ts";
+import { handleInteraction } from "./discord/interactions.ts";
+import { handleClaudeRequest, executeClaudeTask } from "./discord/claude-request.ts";
 import { isAllowed, getAllowedUsers } from "./utils/permissions.ts";
-import { abortAllSessions, abortProcess, getActiveSessions, getInterruptedSessions, restoredSessionCount } from "./claude-runner.ts";
-import { hasPendingQuestion, handleReply, cancelAllPendingQuestions } from "./question-bridge.ts";
-import { getContextId } from "./utils/context.ts";
+import { abortAllSessions, abortProcess, getActiveSessions, getInterruptedSessions, restoredSessionCount } from "./agent/runner.ts";
+import { hasPendingQuestion, handleReply, cancelAllPendingQuestions } from "./discord/question-bridge.ts";
+import { getContextId } from "./discord/adapter.ts";
 import projectManager from "./project-manager.ts";
 import { SHUTDOWN, NOTIFY } from "./config.ts";
 import { acquireLock, releaseLock } from "./utils/pid-lock.ts";

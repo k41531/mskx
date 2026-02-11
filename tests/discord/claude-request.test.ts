@@ -4,12 +4,12 @@ vi.mock("discord.js", () => ({
   codeBlock: vi.fn((text) => `\`\`\`\n${text}\n\`\`\``),
 }));
 
-vi.mock("../../claude-runner.ts", () => ({
-  runClaude: vi.fn(),
+vi.mock("../../agent/runner.ts", () => ({
+  runTask: vi.fn(),
   isRunning: vi.fn(),
 }));
 
-vi.mock("../../git-manager.ts", () => ({
+vi.mock("../../git.ts", () => ({
   isGitRepo: vi.fn(),
   getStatus: vi.fn(),
   getDiffStat: vi.fn(),
@@ -21,7 +21,7 @@ vi.mock("../../project-manager.ts", () => ({
   },
 }));
 
-vi.mock("../../utils/discord.ts", () => {
+vi.mock("../../discord/display.ts", () => {
   class MockStreamingDisplay {
     static lastInstance: MockStreamingDisplay | null = null;
     addText = vi.fn();
@@ -37,8 +37,8 @@ vi.mock("../../utils/discord.ts", () => {
   };
 });
 
-vi.mock("../../utils/context.ts", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../utils/context.ts")>();
+vi.mock("../../discord/adapter.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../discord/adapter.ts")>();
   return {
     ...actual,
     getProjectChannelId: vi.fn((msg: any) => msg.channel.isThread() ? msg.channel.parentId : msg.channel.id),
@@ -46,13 +46,13 @@ vi.mock("../../utils/context.ts", async (importOriginal) => {
   };
 });
 
-import { handleClaudeRequest, executeClaudeTask } from "../../handlers/claude-request.ts";
-import { runClaude as _runClaude, isRunning as _isRunning } from "../../claude-runner.ts";
-import * as _git from "../../git-manager.ts";
+import { handleClaudeRequest, executeClaudeTask } from "../../discord/claude-request.ts";
+import { runTask as _runTask, isRunning as _isRunning } from "../../agent/runner.ts";
+import * as _git from "../../git.ts";
 import _projectManager from "../../project-manager.ts";
-import { sendConfirmation, StreamingDisplay } from "../../utils/discord.ts";
+import { sendConfirmation, StreamingDisplay } from "../../discord/display.ts";
 
-const runClaude = vi.mocked(_runClaude);
+const runTask = vi.mocked(_runTask);
 const isRunning = vi.mocked(_isRunning);
 const git = vi.mocked(_git);
 const projectManager = vi.mocked(_projectManager);
@@ -105,9 +105,9 @@ describe("handleClaudeRequest", () => {
     expect(msg.reply).toHaveBeenCalledWith(expect.stringContaining("登録"));
   });
 
-  it("creates thread from channel message and calls runClaude", async () => {
+  it("creates thread from channel message and calls runTask", async () => {
     projectManager.get.mockReturnValue({ name: "app", path: "/app" });
-    runClaude.mockResolvedValue({ success: true, output: "done" });
+    runTask.mockResolvedValue({ success: true, output: "done" });
     git.isGitRepo.mockReturnValue(false);
     const msg = createMockMessage();
     await handleClaudeRequest(msg as any);
@@ -115,22 +115,24 @@ describe("handleClaudeRequest", () => {
       expect.objectContaining({ name: expect.any(String) })
     );
     expect(msg.react).toHaveBeenCalledWith("⏳");
-    expect(runClaude).toHaveBeenCalledWith("do something", "/app", expect.objectContaining({
+    expect(runTask).toHaveBeenCalledWith(expect.objectContaining({
+      prompt: "do something",
+      cwd: "/app",
       contextId: msg._thread.id,
-      channel: msg._thread,
     }));
   });
 
   it("does not create thread when already in a thread", async () => {
     projectManager.get.mockReturnValue({ name: "app", path: "/app" });
-    runClaude.mockResolvedValue({ success: true, output: "done" });
+    runTask.mockResolvedValue({ success: true, output: "done" });
     git.isGitRepo.mockReturnValue(false);
     const msg = createMockThreadMessage("do something", "thread-1", "ch1");
     await handleClaudeRequest(msg as any);
     expect(msg.startThread).not.toHaveBeenCalled();
-    expect(runClaude).toHaveBeenCalledWith("do something", "/app", expect.objectContaining({
+    expect(runTask).toHaveBeenCalledWith(expect.objectContaining({
+      prompt: "do something",
+      cwd: "/app",
       contextId: "thread-1",
-      channel: msg.channel,
     }));
   });
 
@@ -142,13 +144,15 @@ describe("handleClaudeRequest", () => {
     expect(msg._thread.send).toHaveBeenCalledWith(expect.stringContaining("実行中"));
   });
 
-  it("creates StreamingDisplay and passes onProgress to runClaude", async () => {
+  it("creates StreamingDisplay and passes onProgress to runTask", async () => {
     projectManager.get.mockReturnValue({ name: "app", path: "/app" });
-    runClaude.mockResolvedValue({ success: true, output: "result text" });
+    runTask.mockResolvedValue({ success: true, output: "result text" });
     git.isGitRepo.mockReturnValue(false);
     const msg = createMockMessage();
     await handleClaudeRequest(msg as any);
-    expect(runClaude).toHaveBeenCalledWith("do something", "/app", expect.objectContaining({
+    expect(runTask).toHaveBeenCalledWith(expect.objectContaining({
+      prompt: "do something",
+      cwd: "/app",
       onProgress: expect.any(Function),
     }));
     expect((StreamingDisplay as any).lastInstance).not.toBeNull();
@@ -157,7 +161,7 @@ describe("handleClaudeRequest", () => {
 
   it("sends confirmation to thread when git changes are new in this task", async () => {
     projectManager.get.mockReturnValue({ name: "app", path: "/app" });
-    runClaude.mockResolvedValue({ success: true, output: "created file" });
+    runTask.mockResolvedValue({ success: true, output: "created file" });
     git.isGitRepo.mockReturnValue(true);
     // before: no changes, after: changes exist
     git.getStatus
@@ -171,7 +175,7 @@ describe("handleClaudeRequest", () => {
 
   it("skips confirmation when no new changes in this task", async () => {
     projectManager.get.mockReturnValue({ name: "app", path: "/app" });
-    runClaude.mockResolvedValue({ success: true, output: "no changes" });
+    runTask.mockResolvedValue({ success: true, output: "no changes" });
     git.isGitRepo.mockReturnValue(true);
     // before and after are the same (pre-existing changes)
     git.getStatus.mockReturnValue([{ status: "M", file: "old.js" }]);
@@ -183,7 +187,7 @@ describe("handleClaudeRequest", () => {
 
   it("skips confirmation when no changes at all", async () => {
     projectManager.get.mockReturnValue({ name: "app", path: "/app" });
-    runClaude.mockResolvedValue({ success: true, output: "no changes" });
+    runTask.mockResolvedValue({ success: true, output: "no changes" });
     git.isGitRepo.mockReturnValue(true);
     git.getStatus.mockReturnValue([]);
     const msg = createMockMessage();
@@ -193,7 +197,7 @@ describe("handleClaudeRequest", () => {
 
   it("sends error to thread", async () => {
     projectManager.get.mockReturnValue({ name: "app", path: "/app" });
-    runClaude.mockResolvedValue({ success: false, output: "", error: "something broke" });
+    runTask.mockResolvedValue({ success: false, output: "", error: "something broke" });
     const msg = createMockMessage();
     await handleClaudeRequest(msg as any);
     expect(msg.react).toHaveBeenCalledWith("❌");
@@ -202,7 +206,7 @@ describe("handleClaudeRequest", () => {
 
   it("sends crash error to thread", async () => {
     projectManager.get.mockReturnValue({ name: "app", path: "/app" });
-    runClaude.mockRejectedValue(new Error("crash"));
+    runTask.mockRejectedValue(new Error("crash"));
     const msg = createMockMessage();
     await handleClaudeRequest(msg as any);
     expect(msg.react).toHaveBeenCalledWith("💥");
@@ -215,12 +219,12 @@ describe("handleClaudeRequest", () => {
     msg.startThread.mockRejectedValue(new Error("Missing Permissions"));
     await handleClaudeRequest(msg as any);
     expect(msg.reply).toHaveBeenCalledWith(expect.stringContaining("スレッドの作成に失敗"));
-    expect(runClaude).not.toHaveBeenCalled();
+    expect(runTask).not.toHaveBeenCalled();
   });
 
   it("reactions are on original message, not thread", async () => {
     projectManager.get.mockReturnValue({ name: "app", path: "/app" });
-    runClaude.mockResolvedValue({ success: true, output: "done" });
+    runTask.mockResolvedValue({ success: true, output: "done" });
     git.isGitRepo.mockReturnValue(false);
     const msg = createMockMessage();
     await handleClaudeRequest(msg as any);
@@ -243,7 +247,7 @@ describe("executeClaudeTask", () => {
   const project = { name: "app", path: "/app" };
 
   it("runs claude and sends result to channel", async () => {
-    runClaude.mockResolvedValue({ success: true, output: "done" });
+    runTask.mockResolvedValue({ success: true, output: "done" });
     git.isGitRepo.mockReturnValue(false);
     const channel = createMockChannel();
     await executeClaudeTask({
@@ -254,15 +258,16 @@ describe("executeClaudeTask", () => {
       messageId: "msg-1",
       channelId: "ch-1",
     });
-    expect(runClaude).toHaveBeenCalledWith("do something", "/app", expect.objectContaining({
+    expect(runTask).toHaveBeenCalledWith(expect.objectContaining({
+      prompt: "do something",
+      cwd: "/app",
       contextId: "ctx-1",
-      channel,
     }));
     expect((StreamingDisplay as any).lastInstance.finish).toHaveBeenCalled();
   });
 
   it("updates reactions on originalMessage when provided", async () => {
-    runClaude.mockResolvedValue({ success: true, output: "done" });
+    runTask.mockResolvedValue({ success: true, output: "done" });
     git.isGitRepo.mockReturnValue(false);
     const channel = createMockChannel();
     const originalMessage = {
@@ -283,7 +288,7 @@ describe("executeClaudeTask", () => {
   });
 
   it("skips reactions when originalMessage is not provided", async () => {
-    runClaude.mockResolvedValue({ success: false, output: "", error: "fail" });
+    runTask.mockResolvedValue({ success: false, output: "", error: "fail" });
     const channel = createMockChannel();
     await executeClaudeTask({
       prompt: "do something",
@@ -298,7 +303,7 @@ describe("executeClaudeTask", () => {
   });
 
   it("sends git confirmation when new changes exist in this task", async () => {
-    runClaude.mockResolvedValue({ success: true, output: "created file" });
+    runTask.mockResolvedValue({ success: true, output: "created file" });
     git.isGitRepo.mockReturnValue(true);
     // before: no changes, after: changes exist
     git.getStatus
@@ -318,7 +323,7 @@ describe("executeClaudeTask", () => {
   });
 
   it("skips confirmation when changes are pre-existing", async () => {
-    runClaude.mockResolvedValue({ success: true, output: "just answered" });
+    runTask.mockResolvedValue({ success: true, output: "just answered" });
     git.isGitRepo.mockReturnValue(true);
     // before and after are the same
     git.getStatus.mockReturnValue([{ status: "M", file: "old.js" }]);
@@ -335,7 +340,7 @@ describe("executeClaudeTask", () => {
   });
 
   it("handles crash error and sends message to channel", async () => {
-    runClaude.mockRejectedValue(new Error("unexpected crash"));
+    runTask.mockRejectedValue(new Error("unexpected crash"));
     const channel = createMockChannel();
     await executeClaudeTask({
       prompt: "do something",
@@ -350,7 +355,7 @@ describe("executeClaudeTask", () => {
   });
 
   it("handles crash error with originalMessage reactions", async () => {
-    runClaude.mockRejectedValue(new Error("crash"));
+    runTask.mockRejectedValue(new Error("crash"));
     const channel = createMockChannel();
     const originalMessage = {
       react: vi.fn().mockResolvedValue({}),

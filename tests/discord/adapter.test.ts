@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { getContextId, getProjectChannelId, buildThreadName } from "../../utils/context.ts";
+import { getContextId, getProjectChannelId, buildThreadName } from "../../discord/adapter.ts";
 
 function createMockChannel(id: string, { isThread = false, parentId = null as string | null } = {}) {
   return { id, isThread: () => isThread, parentId };

@@ -74,3 +74,9 @@ export const SHUTDOWN = {
   WAIT_TIMEOUT_MS: 5000,
   POLL_INTERVAL_MS: 200,
 } as const;
+
+// 自己改善
+export const SELF = {
+  VERIFY_TIMEOUT_MS: 60_000 as number, // 各チェックに60秒
+  HISTORY_FILE: "self-modifications.jsonl",
+} as const;

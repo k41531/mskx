@@ -1,11 +1,10 @@
-import { query, createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
-import { z } from "zod/v4";
-import type { SendableChannels } from "discord.js";
-import { CLAUDE, SESSION, QUESTION, BOT_ROOT } from "./config.ts";
-import { askQuestion, cancelPendingQuestion } from "./question-bridge.ts";
+import { query } from "@anthropic-ai/claude-agent-sdk";
+import { CLAUDE, SESSION, QUESTION } from "../config.ts";
 import { loadSessions, saveSessions } from "./session-store.ts";
-import createLogger from "./utils/logger.ts";
-import type { Session, RunClaudeOptions, RunClaudeResult, ProgressEvent } from "./types.ts";
+import { buildMcpServers } from "./mcp-tools.ts";
+import { isSelfReferential, getSelfImprovementPrompt } from "../self/detector.ts";
+import createLogger from "../utils/logger.ts";
+import type { Session, TaskRequest, TaskResult, ProgressEvent } from "../types.ts";
 
 const log = createLogger("claude");
 
@@ -45,6 +44,9 @@ const ALLOWED_TOOLS = [
   "Bash(tail *)",
   "Bash(wc *)",
   "mcp__discord__ask_user",
+  "mcp__self__verify",
+  "mcp__self__safe_restart",
+  "mcp__self__history",
 ];
 
 // 30分無操作のセッションを自動クリア（5分ごとにチェック）
@@ -78,10 +80,10 @@ function formatToolDetail(toolName: string, input: Record<string, unknown> | und
 }
 
 /**
- * Claude Code SDK を使って指示を実行する
+ * タスクを実行する（discord.js に依存しない）
  */
-export async function runClaude(prompt: string, cwd: string, options: RunClaudeOptions = { contextId: "" }): Promise<RunClaudeResult> {
-  const { contextId, channel, timeout = CLAUDE.TIMEOUT_MS, onProgress, _retried = false, messageId, channelId } = options;
+export async function runTask(request: TaskRequest): Promise<TaskResult> {
+  const { prompt, cwd, contextId, timeout = CLAUDE.TIMEOUT_MS, onProgress, questionChannel, _retried = false, messageId, channelId } = request;
 
   log.info("execution started", { cwd, prompt: prompt.substring(0, 80) });
 
@@ -118,31 +120,22 @@ export async function runClaude(prompt: string, cwd: string, options: RunClaudeO
   }, timeout);
 
   try {
-    // Discord チャンネルがあれば ask_user ツール付き MCP サーバーを作成
-    let mcpServers: Record<string, unknown> | undefined;
-    if (channel) {
-      const discordMcp = createSdkMcpServer({
-        name: "discord",
-        tools: [
-          tool(
-            "ask_user",
-            "Discordのユーザーに質問を送信し、回答を待つ。追加情報や確認が必要な場合に使用。",
-            { question: z.string().describe("ユーザーへの質問内容") },
-            async ({ question }: { question: string }) => {
-              try {
-                const answer = await askQuestion(channel as SendableChannels & { id: string }, question);
-                return { content: [{ type: "text" as const, text: answer }] };
-              } catch (err) {
-                return {
-                  content: [{ type: "text" as const, text: `質問の送信に失敗: ${(err as Error).message}` }],
-                  isError: true,
-                };
-              }
-            }
-          ),
-        ],
-      });
-      mcpServers = { discord: discordMcp };
+    // MCP サーバー群を構築
+    const mcpServers = buildMcpServers(cwd, questionChannel, prompt);
+
+    // システムプロンプト構築
+    const systemPromptParts = [
+      "あなたはDiscord Bot経由で呼び出されています。ユーザーはDiscord上でメッセージを送って指示しています。",
+    ];
+
+    if (questionChannel) {
+      systemPromptParts.push(
+        "mcp__discord__ask_user ツールを使ってユーザーに質問できます。不明点や確認が必要な場合に使用してください。不要な質問は避けてください。"
+      );
+    }
+
+    if (isSelfReferential(cwd)) {
+      systemPromptParts.push("", getSelfImprovementPrompt());
     }
 
     const queryOptions: Record<string, unknown> = {
@@ -153,23 +146,11 @@ export async function runClaude(prompt: string, cwd: string, options: RunClaudeO
       maxTurns: CLAUDE.MAX_TURNS,
       abortController: session.abortController,
       ...(mcpServers && { mcpServers }),
-      ...(channel && {
+      ...(questionChannel && {
         systemPrompt: {
           type: "preset",
           preset: "claude_code",
-          append: [
-            "あなたはDiscord Bot経由で呼び出されています。ユーザーはDiscord上でメッセージを送って指示しています。",
-            "mcp__discord__ask_user ツールを使ってユーザーに質問できます。不明点や確認が必要な場合に使用してください。不要な質問は避けてください。",
-            ...(cwd === BOT_ROOT ? [
-              "",
-              "IMPORTANT: あなたは今、自分自身を呼び出しているDiscord Botのソースコードで作業しています。変更は !restart による再起動後に反映されます。",
-              "以下のファイルは絶対に変更しないでください:",
-              "- launcher.js（プロセス管理）",
-              "- index.js（launcher.js互換シム）",
-              "- .env（シークレット情報）",
-              "Botの動作ログは data/logs/bot-YYYY-MM-DD.log で確認できます。",
-            ] : []),
-          ].join("\n"),
+          append: systemPromptParts.join("\n"),
         },
       }),
       env: {
@@ -231,8 +212,6 @@ export async function runClaude(prompt: string, cwd: string, options: RunClaudeO
         if (session.sessionId !== message.session_id) {
           session.sessionId = message.session_id as string;
           saveSessions(sessions);
-        } else {
-          session.sessionId = message.session_id as string;
         }
         costUsd = (message.total_cost_usd as number) || 0;
         numTurns = (message.num_turns as number) || 0;
@@ -268,7 +247,7 @@ export async function runClaude(prompt: string, cwd: string, options: RunClaudeO
       session.running = false;
       session.abortController = null;
       clearTimeout(timer);
-      return runClaude(prompt, cwd, { ...options, _retried: true });
+      return runTask({ ...request, _retried: true });
     }
 
     log.error("execution error", { error: err.message });
@@ -284,8 +263,8 @@ export async function runClaude(prompt: string, cwd: string, options: RunClaudeO
     }
     saveSessions(sessions);
     // 未回答の質問があればキャンセル
-    if (contextId) {
-      cancelPendingQuestion(contextId);
+    if (questionChannel) {
+      questionChannel.cancel();
     }
   }
 }

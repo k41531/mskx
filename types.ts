@@ -1,6 +1,7 @@
-import type { SendableChannels, Message } from "discord.js";
+// ドメイン型のみ — discord.js / SDK の import 禁止
 
-// セッション関連
+// === セッション ===
+
 export interface Session {
   sessionId: string | null;
   lastActivity: number;
@@ -23,7 +24,8 @@ export interface InterruptedTask {
   messageId: string;
 }
 
-// プロジェクト関連
+// === プロジェクト ===
+
 export interface Project {
   name: string;
   path: string;
@@ -34,7 +36,8 @@ export interface ProjectWithChannel extends Project {
   channelId: string;
 }
 
-// Git 関連
+// === Git ===
+
 export interface FileStatus {
   status: string;
   file: string;
@@ -46,20 +49,25 @@ export interface CommitResult {
   message: string;
 }
 
-// Claude 実行関連
-export interface RunClaudeOptions {
+// === エージェントタスク（Discord ↔ Agent の境界型）===
+
+export interface TaskRequest {
+  prompt: string;
+  cwd: string;
   contextId: string;
-  channel?: SendableChannels;
   timeout?: number;
   onProgress?: (event: ProgressEvent) => Promise<void> | void;
-  _retried?: boolean;
+  /** MCP ask_user ツール用チャンネル */
+  questionChannel?: QuestionChannel;
   /** クラッシュ復旧用: 元メッセージID */
   messageId?: string;
   /** クラッシュ復旧用: 元チャンネル/スレッドID */
   channelId?: string;
+  /** 内部用: リトライ済みフラグ */
+  _retried?: boolean;
 }
 
-export interface RunClaudeResult {
+export interface TaskResult {
   success: boolean;
   output: string;
   error?: string;
@@ -73,7 +81,24 @@ export interface ProgressEvent {
   summary?: string;
 }
 
-// Logger
+/** agent レイヤーが必要とする質問チャンネルの最小インターフェース */
+export interface QuestionChannel {
+  id: string;
+  askQuestion(question: string): Promise<string>;
+  /** 未回答の質問をキャンセルする（タスク完了時のクリーンアップ用） */
+  cancel(): void;
+}
+
+// === 質問ブリッジ ===
+
+export interface PendingQuestion {
+  resolve: (value: string) => void;
+  reject: (reason: Error) => void;
+  timeoutId: ReturnType<typeof setTimeout>;
+}
+
+// === Logger ===
+
 export interface Logger {
   debug: (msg: string, data?: Record<string, unknown>) => void;
   info: (msg: string, data?: Record<string, unknown>) => void;
@@ -81,12 +106,18 @@ export interface Logger {
   error: (msg: string, data?: Record<string, unknown>) => void;
 }
 
-// Question Bridge
-export interface PendingQuestion {
-  resolve: (value: string) => void;
-  reject: (reason: Error) => void;
-  timeoutId: ReturnType<typeof setTimeout>;
+// === 自己改善 ===
+
+export interface SafetyCheckResult {
+  passed: boolean;
+  testOutput?: string;
+  typecheckOutput?: string;
+  errors: string[];
 }
 
-// Commands
-export type CommandHandler = (message: Message) => Promise<void>;
+export interface ModificationRecord {
+  timestamp: number;
+  prompt: string;
+  filesChanged: string[];
+  verified: boolean;
+}

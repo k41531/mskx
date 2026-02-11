@@ -10,7 +10,7 @@ vi.mock("fs", () => ({
   },
 }));
 
-vi.mock("../utils/logger.ts", () => ({
+vi.mock("../../utils/logger.ts", () => ({
   default: () => ({
     info: vi.fn(),
     warn: vi.fn(),
@@ -20,7 +20,7 @@ vi.mock("../utils/logger.ts", () => ({
 }));
 
 import _fs from "fs";
-import { loadSessions, saveSessions } from "../session-store.ts";
+import { loadSessions, saveSessions } from "../../agent/session-store.ts";
 
 const fs = vi.mocked(_fs);
 

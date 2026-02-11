@@ -14,7 +14,7 @@ vi.mock("discord.js", () => {
   };
 });
 
-vi.mock("../../git-manager.ts", () => ({
+vi.mock("../../git.ts", () => ({
   getCurrentBranch: vi.fn(),
   getStatus: vi.fn(),
   getRecentLogs: vi.fn(),
@@ -33,25 +33,25 @@ vi.mock("../../project-manager.ts", () => ({
   },
 }));
 
-vi.mock("../../claude-runner.ts", () => ({
+vi.mock("../../agent/runner.ts", () => ({
   abortProcess: vi.fn(),
   resetSession: vi.fn(),
   getSessionInfo: vi.fn(),
 }));
 
-vi.mock("../../utils/discord.ts", () => ({
+vi.mock("../../discord/display.ts", () => ({
   sendLong: vi.fn(),
 }));
 
-vi.mock("../../utils/context.ts", () => ({
+vi.mock("../../discord/adapter.ts", () => ({
   getProjectChannelId: vi.fn((msg: any) => msg.channel.isThread() ? msg.channel.parentId : msg.channel.id),
   getContextId: vi.fn((msg: any) => msg.channel.id),
 }));
 
-import { COMMANDS } from "../../handlers/commands.ts";
-import * as _git from "../../git-manager.ts";
+import { COMMANDS } from "../../discord/commands.ts";
+import * as _git from "../../git.ts";
 import _projectManager from "../../project-manager.ts";
-import { abortProcess as _abortProcess, resetSession as _resetSession, getSessionInfo } from "../../claude-runner.ts";
+import { abortProcess as _abortProcess, resetSession as _resetSession, getSessionInfo } from "../../agent/runner.ts";
 
 const git = vi.mocked(_git);
 const projectManager = vi.mocked(_projectManager);

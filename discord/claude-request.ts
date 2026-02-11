@@ -1,10 +1,11 @@
 import { codeBlock } from "discord.js";
 import type { Message, SendableChannels } from "discord.js";
-import { runClaude, isRunning } from "../claude-runner.ts";
-import * as git from "../git-manager.ts";
+import { runTask, isRunning } from "../agent/runner.ts";
+import * as git from "../git.ts";
 import projectManager from "../project-manager.ts";
-import { sendConfirmation, StreamingDisplay } from "../utils/discord.ts";
-import { getProjectChannelId, buildThreadName } from "../utils/context.ts";
+import { sendConfirmation, StreamingDisplay } from "./display.ts";
+import { createQuestionChannel } from "./question-bridge.ts";
+import { getProjectChannelId, buildThreadName } from "./adapter.ts";
 import { CLAUDE, DISCORD, THREAD } from "../config.ts";
 import type { Project, FileStatus } from "../types.ts";
 import createLogger from "../utils/logger.ts";
@@ -40,10 +41,12 @@ export async function executeClaudeTask(params: ExecuteClaudeTaskParams): Promis
 
   try {
     log.info("execution started", { project: project.name, path: project.path, contextId });
-    const result = await runClaude(prompt, project.path, {
+    const result = await runTask({
+      prompt,
+      cwd: project.path,
       timeout: CLAUDE.TIMEOUT_MS,
       contextId,
-      channel,
+      questionChannel: createQuestionChannel(channel as SendableChannels & { id: string }),
       messageId,
       channelId,
       onProgress: async (event) => {

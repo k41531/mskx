@@ -1,12 +1,13 @@
 import fs from "fs";
 import path from "path";
-import createLogger from "./utils/logger.ts";
-import type { Session, PersistedSession } from "./types.ts";
+import createLogger from "../utils/logger.ts";
+import type { Session, PersistedSession } from "../types.ts";
 
 const log = createLogger("session-store");
 
 const DATA_DIR = path.join(
   path.dirname(new URL(import.meta.url).pathname),
+  "..",
   "data"
 );
 const STORE_PATH = path.join(DATA_DIR, "sessions.json");
