@@ -3,6 +3,7 @@ import { fork, execSync } from "child_process";
 import { watch } from "fs";
 import { resolve, dirname } from "path";
 import { fileURLToPath } from "url";
+import { acquireLock, releaseLock } from "./utils/pid-lock.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const BOT_ENTRY = resolve(__dirname, "index.js");
@@ -14,6 +15,9 @@ const GRACEFUL_TIMEOUT_MS = 10_000;
 const CRASH_RESTART_DELAY_MS = 5000;
 const MAX_CRASH_RESTARTS = 5;
 const CRASH_WINDOW_MS = 60_000;
+
+// PID ロックファイル
+const LOCK_PATH = resolve(__dirname, ".launcher.pid");
 
 // 監視除外
 const IGNORE = new Set(["launcher.js", "node_modules", "projects.json"]);
@@ -151,12 +155,14 @@ function handleCrash() {
 // 起動 & シグナルハンドリング
 // ============================================================
 
+acquireLock(LOCK_PATH);
 spawnChild();
 
 function shutdown(signal) {
   console.log(`[launcher] ${signal} 受信、終了します`);
   watcher.close();
   if (debounceTimer) clearTimeout(debounceTimer);
+  releaseLock(LOCK_PATH);
   if (child) {
     child.kill("SIGTERM");
     setTimeout(() => process.exit(0), GRACEFUL_TIMEOUT_MS);
@@ -167,3 +173,4 @@ function shutdown(signal) {
 
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 process.on("SIGINT", () => shutdown("SIGINT"));
+process.on("exit", () => releaseLock(LOCK_PATH));

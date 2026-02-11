@@ -1,5 +1,8 @@
 node_modules/
 projects.json
+data/
+.launcher.pid
+.bot.pid
 
 .claude
 .env

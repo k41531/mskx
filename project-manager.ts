@@ -1,6 +1,7 @@
 import fs from "fs";
 import path from "path";
-import createLogger from "./utils/logger.js";
+import createLogger from "./utils/logger.ts";
+import type { Project, ProjectWithChannel } from "./types.ts";
 
 const log = createLogger("project-manager");
 
@@ -11,40 +12,33 @@ const CONFIG_PATH = path.join(
 
 /**
  * プロジェクトとDiscordチャンネルのマッピングを管理
- *
- * projects.json の形式:
- * {
- *   "channel_id": {
- *     "name": "my-app",
- *     "path": "/home/user/projects/my-app",
- *     "branch": "main"
- *   }
- * }
  */
 class ProjectManager {
+  projects: Record<string, Project>;
+
   constructor() {
     this.projects = this.load();
   }
 
-  load() {
+  load(): Record<string, Project> {
     try {
       if (fs.existsSync(CONFIG_PATH)) {
         return JSON.parse(fs.readFileSync(CONFIG_PATH, "utf-8"));
       }
     } catch (e) {
-      log.error("failed to load projects.json", { error: e.message });
+      log.error("failed to load projects.json", { error: (e as Error).message });
     }
     return {};
   }
 
-  save() {
+  save(): void {
     fs.writeFileSync(CONFIG_PATH, JSON.stringify(this.projects, null, 2));
   }
 
   /**
    * チャンネルにプロジェクトを登録
    */
-  register(channelId, name, projectPath, branch = "main") {
+  register(channelId: string, name: string, projectPath: string, branch = "main"): Project {
     // パスの存在確認
     if (!fs.existsSync(projectPath)) {
       throw new Error(`ディレクトリが存在しません: ${projectPath}`);
@@ -57,14 +51,14 @@ class ProjectManager {
   /**
    * チャンネルIDからプロジェクト情報を取得
    */
-  get(channelId) {
+  get(channelId: string): Project | null {
     return this.projects[channelId] || null;
   }
 
   /**
    * チャンネルのプロジェクト登録を解除
    */
-  unregister(channelId) {
+  unregister(channelId: string): void {
     delete this.projects[channelId];
     this.save();
   }
@@ -72,7 +66,7 @@ class ProjectManager {
   /**
    * 全プロジェクト一覧
    */
-  list() {
+  list(): ProjectWithChannel[] {
     return Object.entries(this.projects).map(([channelId, project]) => ({
       channelId,
       ...project,
