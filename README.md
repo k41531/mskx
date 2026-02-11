@@ -10,17 +10,17 @@ Discord 経由で Claude Code を操作するセルフホスト型の開発支�
 - **ストリーミング表示** — 実行中の出力をリアルタイムでメッセージ編集により表示
 - **コミットワークフロー** — 変更検出 → コミットメッセージ自動生成 → 確認ボタン → Push
 - **クラッシュ復旧** — 中断されたタスクを再起動後に自動再実行
-- **自己改善** — Bot 自身のソースコードを Claude Code で修正可能
+- **自己改善** — Bot 自身のソースコードを Claude Code で修正可能（テスト・型チェック通過後に安全に再起動）
 - **マルチプロジェクト** — 複数プロジェクトを異なるチャンネルに登録して運用
 
-## 前提条件
+## セットアップ
+
+### 前提条件
 
 - [Bun](https://bun.sh/) v1.0+
 - Claude Code が認証済み（`claude login`）、または `ANTHROPIC_API_KEY` を設定
 - Git
 - Discord Bot トークン
-
-## セットアップ
 
 ### 1. Discord Bot の作成
 
@@ -66,8 +66,6 @@ bun start                # launcher.js 経由（プロセス管理付き）
 bun run start:direct     # 直接起動（ランチャーなし）
 bun run dev              # 開発モード（ファイル変更で自動リロード）
 ```
-
-`launcher.js` はファイル監視・構文チェック・クラッシュ復旧・グレースフルシャットダウンを提供する。
 
 <details>
 <summary>バックグラウンド起動（pm2 / systemd）</summary>
@@ -137,54 +135,9 @@ WantedBy=multi-user.target
 | `!session` | セッション情報を表示 |
 | `!close` | スレッドを閉じる |
 | `!self` | Bot 自身のディレクトリをプロジェクトとして登録 |
-| `!restart` | Bot を再起動 |
+| `!restart` | Bot を再起動（テスト・型チェック通過後） |
 
-## アーキテクチャ
-
-```
-Discord メッセージ
-    ↓
-Discord Bot (discord.js)
-    ↓
-Claude Agent SDK (query API, bypassPermissions)
-    ↓
-コード生成・編集結果を Discord に返信
-    ↓
-確認ボタン → Git コミット & プッシュ
-```
-
-### ディレクトリ構成
-
-```
-discord-agent/
-├── launcher.js              # プロセス管理（監視・再起動・クラッシュ復旧）
-├── index.js                 # launcher.js 互換シム
-├── index.ts                 # エントリーポイント（Discord クライアント初期化）
-├── claude-runner.ts         # Claude Agent SDK 呼び出し・セッション管理
-├── question-bridge.ts       # Claude ↔ Discord 質問応答ブリッジ（MCP ツール）
-├── project-manager.ts       # プロジェクト ⇔ チャンネルのマッピング管理
-├── git-manager.ts           # Git 操作ユーティリティ
-├── session-store.ts         # セッション永続化（JSON）
-├── config.ts                # 設定値（タイムアウト、Discord 制限値等）
-├── types.ts                 # 共有型定義
-├── handlers/
-│   ├── commands.ts          # コマンドルーティング
-│   ├── claude-request.ts    # Claude 実行・スレッド管理
-│   └── interactions.ts      # ボタン操作（コミット確認等）
-├── utils/
-│   ├── context.ts           # コンテキスト ID 解決・スレッド命名
-│   ├── discord.ts           # メッセージ分割・Embed 生成・ストリーミング
-│   ├── permissions.ts       # ユーザー権限チェック
-│   ├── logger.ts            # 構造化ログ（JSON、日次ローテーション）
-│   └── pid-lock.ts          # PID ロック（重複起動防止）
-├── tests/                   # テスト（Vitest）
-├── data/
-│   ├── sessions.json        # セッション永続化データ（自動生成）
-│   └── logs/                # ログファイル（7日間保持）
-└── projects.json            # 登録プロジェクトデータ（自動生成）
-```
-
-## テスト
+## 開発
 
 ```bash
 bun run test           # テスト実行
@@ -192,10 +145,4 @@ bun run test:watch     # ウォッチモード
 bun run typecheck      # 型チェック
 ```
 
-## セキュリティ
-
-- `ALLOWED_USER_IDS` によるユーザーホワイトリスト（必須）
-- Claude が実行可能なツールを制限（git commit/push/rm/sudo 等は禁止）
-- Git 操作は `execFileSync` による引数配列で実行（シェルインジェクション防止）
-- PID ロックによる重複起動防止
-- `.env` は `.gitignore` に含める
+アーキテクチャ、実行フロー、設定値等の詳細は [docs/SPEC.md](docs/SPEC.md) を参照。
